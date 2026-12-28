@@ -189,14 +189,18 @@ class Paradox:
 
     async def _prt3_connect(self) -> bool:
         """PRT3-specific panel connection sequence (called from connect())."""
+        from paradox.hardware.prt3.diagnostics import PRT3Diagnostics
         from paradox.hardware.prt3.panel import PRT3Panel
 
-        self.panel = PRT3Panel(self)
+        if not hasattr(self, "prt3_diagnostics"):
+            self.prt3_diagnostics = PRT3Diagnostics()
+        self.panel = PRT3Panel(self, self.prt3_diagnostics)
         try:
             if not await self.panel.initialize_communication(None):
                 raise ConnectionError(
                     "PRT3 serial link unresponsive — no messages received"
                 )
+            self.prt3_diagnostics.connected()
             # PRT3 has no binary identification exchange; synthesise a
             # DetectedPanel from the configured port so HA discovery has a
             # stable device identity to anchor entity unique_ids to.

@@ -2,7 +2,9 @@ from paradox.interfaces.mqtt.entities.alarm_control_panel import AlarmControlPan
 from paradox.interfaces.mqtt.entities.button import UtilityKeyButton
 from paradox.interfaces.mqtt.entities.binary_sensors import ZoneStatusBinarySensor, \
     SystemBinarySensor, PartitionBinarySensor
-from paradox.interfaces.mqtt.entities.sensor import PAIStatusSensor, SystemStatusSensor, ZoneNumericSensor
+from paradox.interfaces.mqtt.entities.sensor import (
+    PAIStatusSensor, PRT3DiagnosticSensor, SystemStatusSensor, ZoneNumericSensor,
+)
 from paradox.interfaces.mqtt.entities.switch import ZoneBypassSwitch, PGMSwitch, ModulePGMSwitch
 
 
@@ -22,6 +24,10 @@ class MQTTAutodiscoveryEntityFactory:
 
     def make_pai_status_sensor(self, pai_status_topic):
         return PAIStatusSensor(pai_status_topic, self.device, self.availability_topic)
+
+    def make_prt3_diagnostics(self):
+        for metric in PRT3DiagnosticSensor.metrics:
+            yield PRT3DiagnosticSensor(metric, self.device, self.availability_topic)
 
     def make_zone_bypass_switch(self, zone):
         return ZoneBypassSwitch(zone, self.device, self.availability_topic)

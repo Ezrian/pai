@@ -193,6 +193,89 @@ async def test_request_status_returns_flat_dict(core, panel, monkeypatch):
     assert result["zone_open"][1] is True
 
 
+@pytest.mark.parametrize("limits,expected", [
+    ("auto", [1, 2, 3, 4]), ("", []), ([], []), ("2-3,5", [2, 3]), ([3, 1, 3], [1, 3]),
+])
+async def test_limits_apply_before_serial_reads(core, panel, monkeypatch, limits, expected):
+    from paradox.config import config as cfg
+
+    monkeypatch.setattr(cfg, "LIMITS", {"zone": limits})
+    monkeypatch.setattr(cfg, "PRT3_MAX_ZONES", 4)
+    monkeypatch.setattr(cfg, "PRT3_MAX_AREAS", 0)
+    monkeypatch.setattr(cfg, "PRT3_MAX_USERS", 0)
+    core.connection.wait_for_message.side_effect = [
+        _fail_echo(f"ZL{i:03d}") for i in expected
+    ] + [_zone_status(i) for i in expected]
+    await panel.load_labels()
+    await panel.request_status(0)
+    assert [c.args[0] for c in core.connection.write.call_args_list] == [
+        f"{prefix}{i:03d}\r".encode() for prefix in ("ZL", "RZ") for i in expected
+    ]
+
+
+async def test_corrupt_frame_then_retry(core, panel, monkeypatch):
+    from paradox.config import config as cfg
+
+    monkeypatch.setattr(cfg, "LIMITS", {"zone": "23"})
+    monkeypatch.setattr(cfg, "PRT3_MAX_ZONES", 24)
+    monkeypatch.setattr(cfg, "PRT3_MAX_AREAS", 1)
+    replies = iter([b"!", b"RA001DOOOOOO", b"RR023COOOO", b"RZ023COOOO"])
+
+    async def receive(predicate, timeout):
+        msg = panel.parse_message(next(replies), direction="frompanel")
+        if msg is None:
+            raise asyncio.TimeoutError
+        assert predicate(msg)
+        return msg
+
+    core.connection.wait_for_message.side_effect = receive
+    result = await panel.request_status(0)
+    assert result["zone_open"] == {23: False}
+    assert [c.args[0] for c in core.connection.write.call_args_list] == [
+        b"RA001\r", b"RA001\r", b"RZ023\r", b"RZ023\r"
+    ]
+    assert panel.diagnostics.invalid_frames == 1
+    assert panel.diagnostics.failed_reads == 0
+    assert panel.diagnostics.last_communication.endswith("+00:00")
+    assert panel.diagnostics.poll_duration >= 0
+
+
+async def test_failed_read_counted_once_and_no_guessed_state(core, panel, monkeypatch):
+    from paradox.config import config as cfg
+
+    monkeypatch.setattr(cfg, "PRT3_MAX_ZONES", 1)
+    monkeypatch.setattr(cfg, "PRT3_MAX_AREAS", 1)
+    core.connection.wait_for_message.side_effect = [
+        asyncio.TimeoutError, asyncio.TimeoutError, _fail_echo("RZ001")
+    ]
+    result = await panel.request_status(0)
+    assert not result.get("partition_arm")
+    assert [c.args[0] for c in core.connection.write.call_args_list] == [
+        b"RA001\r", b"RA001\r", b"RZ001\r"
+    ]
+    assert panel.diagnostics.failed_reads == 1
+    assert panel.diagnostics.last_communication is None
+
+
+async def test_event_immediately_after_reply(panel, caplog):
+    from paradox.lib.handlers import FutureHandler, HandlerRegistry, PersistentHandler
+
+    registry = HandlerRegistry()
+    messages = []
+    registry.append(PersistentHandler(messages.append))
+    future = FutureHandler(lambda msg: isinstance(msg, PRT3ZoneStatus))
+    waiter = asyncio.create_task(registry.wait_until_complete(future))
+    await asyncio.sleep(0)
+    reply = panel.parse_message(b"RZ023COOOO")
+    event = panel.parse_message(b"G000N011A001")
+    await registry.handle(reply)
+    await registry.handle(event)
+    assert await waiter is reply
+    assert messages == [reply, event]
+    assert len(registry) == 1
+    assert "Already handled" not in caplog.text
+
+
 @pytest.mark.parametrize("snapshot,event", [
     (b"RA001DOOOOOO", b"G064N000A001"),
     (b"RA001SOOOOOO", b"G014N001A001"),
@@ -202,7 +285,8 @@ async def test_mid_poll_event_supersedes_old_mode(panel, monkeypatch, snapshot, 
     monkeypatch.setattr("paradox.hardware.prt3.panel.cfg.PRT3_MAX_AREAS", 2)
     monkeypatch.setattr("paradox.hardware.prt3.panel.cfg.PRT3_MAX_ZONES", 1)
 
-    async def reply(command, predicate):
+    async def reply(command, predicate, retries):
+        assert retries == 2
         if command.startswith(b"RA001"):
             return panel.parse_message(snapshot)
         if command.startswith(b"RA002"):

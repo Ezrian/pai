@@ -131,8 +131,6 @@ class MQTTConnection:
 
     def start(self):
         if self.state == ConnectionState.NEW:
-            self.client.loop_start()
-
             # TODO: Some initial connection retry mechanism required
             try:
                 self.client.connect_async(
@@ -144,6 +142,7 @@ class MQTTConnection:
                 )
 
                 self.state = ConnectionState.CONNECTING
+                self.client.loop_start()
 
                 logger.info("MQTT loop started")
             except socket.gaierror:

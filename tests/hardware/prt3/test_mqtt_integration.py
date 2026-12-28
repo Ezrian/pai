@@ -94,6 +94,80 @@ async def test_prt3_connect_emits_panel_detected(monkeypatch):
     # serial_number must be MQTT-topic-safe (no slashes)
     assert "/" not in panel.serial_number
 
+    stats = paradox.prt3_diagnostics
+    assert stats.reconnections == 0
+    assert paradox.panel.parse_message(b"RR002COOOO") is None
+    with patch("paradox.hardware.prt3.panel.PRT3Panel.initialize_communication",
+               new=AsyncMock(side_effect=[False, True])):
+        assert not await paradox._prt3_connect()
+        assert stats.reconnections == 0
+        assert await paradox._prt3_connect()
+    assert paradox.panel.diagnostics is stats
+    assert stats.reconnections == 1
+    assert stats.invalid_frames == 1
+
+
+def test_mqtt_loop_starts_with_connection_parameters():
+    from paradox.interfaces.mqtt.core import ConnectionState, MQTTConnection
+
+    mqtt = MQTTConnection.__new__(MQTTConnection)
+    mqtt.client = MagicMock()
+    mqtt.state = ConnectionState.NEW
+
+    def loop_start():
+        assert mqtt.state == ConnectionState.CONNECTING
+        mqtt.client.connect_async.assert_called_once()
+        mqtt.state = ConnectionState.CONNECTED
+
+    mqtt.client.loop_start.side_effect = loop_start
+    mqtt.start()
+    mqtt.start()
+    mqtt.client.loop_start.assert_called_once()
+    assert mqtt.state == ConnectionState.CONNECTED
+
+
+@pytest.mark.parametrize("connection_type", ["PRT3", "Serial"])
+def test_prt3_diagnostic_discovery(monkeypatch, connection_type):
+    from paradox.config import config as cfg
+    from paradox.hardware.prt3.diagnostics import PRT3Diagnostics
+    from paradox.interfaces.mqtt.homeassistant import HomeAssistantMQTTInterface
+
+    monkeypatch.setattr(cfg, "CONNECTION_TYPE", connection_type)
+    iface = HomeAssistantMQTTInterface.__new__(HomeAssistantMQTTInterface)
+    iface.entity_factory = MQTTAutodiscoveryEntityFactory("test/available")
+    iface.publish = MagicMock()
+    iface.run_status_topic = "test/state"
+    iface.alarm = MagicMock()
+    iface.alarm.storage.get_container.return_value = {}
+    iface._publish_when_ready(DetectedPanel(None, "PRT3", "N/A", "test"), {})
+    configs = [json.loads(c.args[1]) for c in iface.publish.call_args_list]
+    if connection_type != "PRT3":
+        assert len(configs) == 1
+        return
+
+    stats = iface.alarm.prt3_diagnostics = PRT3Diagnostics()
+    stats.connected()
+    stats.received()
+    stats.poll_duration = 0.125
+    iface._publish_prt3_diagnostics({})
+    topic, payload, qos, retain = iface.publish.call_args.args
+    assert topic == f"{cfg.MQTT_BASE_TOPIC}/diagnostics/prt3"
+    assert retain == cfg.MQTT_RETAIN
+    values = json.loads(payload)
+    assert values["poll_duration"] == 0.125
+    assert values["uptime"] >= 0
+    assert len(values) == 6
+    assert len(configs) == len({c["unique_id"] for c in configs}) == 7
+    assert {c["value_template"] for c in configs[1:]} == {
+        "{{ value_json." + key + " }}" for key in values
+    }
+    for config in configs[1:]:
+        assert config["state_topic"] == topic
+        assert config["device"] == configs[0]["device"]
+        assert config["entity_category"] == "diagnostic"
+        assert config["availability_topic"] == "test/available"
+        assert "command_topic" not in config
+
 
 async def test_prt3_connect_no_panel_detected_on_comm_fail(monkeypatch):
     """If COMM&fail is received, panel_detected must NOT be sent."""

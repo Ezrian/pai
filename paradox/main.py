@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import os
 from logging.handlers import RotatingFileHandler
 import platform
 import signal
@@ -168,8 +169,6 @@ async def _run(alarm: Paradox):
 def main(args):
     time.tzset()
     if "config" in args and args.config is not None:
-        import os
-
         config_file = os.path.abspath(args.config)
         cfg.load(config_file)
     else:
@@ -178,6 +177,8 @@ def main(args):
     configure_logger(logger)
 
     logger.info(f"Starting Paradox Alarm Interface {VERSION}")
+    if os.environ.get("PAI_ENHANCED_VERSION"):
+        logger.info("PAI Enhanced %s", os.environ["PAI_ENHANCED_VERSION"])
     logger.info(f"Config loaded from {cfg.CONFIG_FILE_LOCATION}")
 
     logger.info(f"Console Log level set to {cfg.LOGGING_LEVEL_CONSOLE}")

@@ -51,6 +51,25 @@ Verify the meaning of the contact before labeling a hazard sensor. PAI
 can also report a tampered zone as open. A class does not distinguish
 tamper from an actual alarm.
 
+## PRT3 polling and diagnostics
+
+Set the highest zone number with `PRT3_MAX_ZONES`. Within that range,
+`LIMITS.zone` selects which labels and statuses to request. For example,
+`LIMITS = {"zone": "1-3,6"}` skips zones 4 and 5. Use `auto` for all
+numbers up to the maximum. An empty list skips zone reads.
+
+During polling, `RA` and `RZ` get one additional attempt after a timeout
+or a full buffer. A definitive negative reply ends the request. Control
+commands are sent once. Invalid replies never supply an assumed state.
+
+Home Assistant MQTT discovery adds six read-only sensors to the PRT3 device.
+Each completed poll sends one JSON message to
+`<MQTT_BASE_TOPIC>/diagnostics/prt3`. Connection uptime and the last poll
+duration use seconds. The timestamp marks the most recent valid message
+excluding negative replies and buffer-full signals. Counters track successful
+reconnections, status reads exhausted after both attempts, and invalid frames
+since PAI started. The initial connection does not count as a reconnection.
+
 ## Hardware setup
 
 1. Connect the Paradox PRT3 module to the panel's combus.
@@ -82,7 +101,7 @@ PRT3_SERIAL_BAUD = 9600             # Use 9600, 19200 or 57600 to match the modu
 PRT3_USER_CODE = '1234'
 
 PRT3_MAX_AREAS = 2    # Number of areas (partitions) to poll (1–8)
-PRT3_MAX_ZONES = 32   # Number of zones to poll (1–96 for EVO48; up to 192 for EVO192)
+PRT3_MAX_ZONES = 32   # Highest zone number to poll
 PRT3_MAX_USERS = 32   # Number of users to load labels for
 
 PRT3_COMM_TIMEOUT = 10  # Seconds to wait for COMM&ok on connect
