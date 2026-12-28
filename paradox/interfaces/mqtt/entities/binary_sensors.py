@@ -39,9 +39,17 @@ class ZoneStatusBinarySensor(AbstractStatusBinarySensor):
 
     def serialize(self):
         config = super().serialize()
+        prt3 = cfg.CONNECTION_TYPE == "PRT3"
         if self.property == "open":
-            classes = cfg.prt3_zone_classes if cfg.CONNECTION_TYPE == "PRT3" else {}
+            classes = cfg.prt3_zone_classes if prt3 else {}
             config["device_class"] = classes.get(self.zone_id, "motion")
+        elif prt3 and self.property == "tamper":
+            config["device_class"] = "tamper"
+
+        if prt3 and "device_class" in config and not cfg.MQTT_HOMEASSISTANT_ENTITY_PREFIX:
+            # Omit name so HA translates the class. An explicit null would
+            # select the device name alone for both sensors.
+            del config["name"]
 
         return config
 
