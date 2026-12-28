@@ -150,11 +150,16 @@ def test_prt3_user_code_too_long_rejected(monkeypatch):
         c.load()
 
 
-def test_prt3_serial_baud_valid_accepted(monkeypatch):
-    """9600 and 19200 are the only valid PRT3 baud rates."""
-    for baud in (9600, 19200):
-        c = _make_config(monkeypatch, {"PRT3_SERIAL_BAUD": baud})
-        assert c.PRT3_SERIAL_BAUD == baud
+@pytest.mark.parametrize("baud", [9600, 19200, 57600])
+def test_prt3_serial_baud_valid_accepted(monkeypatch, baud):
+    monkeypatch.delenv("PAI_PRT3_SERIAL_BAUD", raising=False)
+    c = _make_config(monkeypatch, {"PRT3_SERIAL_BAUD": baud})
+    assert c.PRT3_SERIAL_BAUD == baud
+
+
+def test_prt3_serial_baud_default(monkeypatch):
+    monkeypatch.delenv("PAI_PRT3_SERIAL_BAUD", raising=False)
+    assert _make_config(monkeypatch, {}).PRT3_SERIAL_BAUD == 9600
 
 
 def test_prt3_serial_baud_38400_rejected(monkeypatch):
