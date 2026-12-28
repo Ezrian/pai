@@ -235,8 +235,8 @@ class TestAreaStatus:
         assert r.arm_state == expected_arm_state
 
     def test_in_programming_flag_true(self):
-        # "RA001DPOOOOO" — P at position 6
-        r = parse_line("RA001DPOOOOO")
+        # "RA001DOOOPOO" — P at position 9
+        r = parse_line("RA001DOOOPOO")
         assert isinstance(r, PRT3AreaStatus)
         assert r.in_programming is True
         assert r.arm_state == ARM_DISARMED
@@ -267,8 +267,8 @@ class TestAreaStatus:
         assert r.not_ready is False
 
     def test_alarm_flag_true(self):
-        # "RA001AOOOAOO" — A at position 9
-        r = parse_line("RA001AOOOAOO")
+        # "RA001AOOOOAO" — A at position 10
+        r = parse_line("RA001AOOOOAO")
         assert isinstance(r, PRT3AreaStatus)
         assert r.alarm is True
         assert r.strobe is False
@@ -278,15 +278,15 @@ class TestAreaStatus:
         assert r.alarm is False
 
     def test_strobe_flag_true(self):
-        # "RA001AOOOASO" — A(alarm) at 9, S(strobe) at 10
-        r = parse_line("RA001AOOOASO")
+        # "RA001AOOOOAS" — A(alarm) at 10, S(strobe) at 11
+        r = parse_line("RA001AOOOOAS")
         assert isinstance(r, PRT3AreaStatus)
         assert r.alarm is True
         assert r.strobe is True
 
     def test_zone_in_memory_flag_true(self):
-        # "RA001IOOOOOM" — M at position 11
-        r = parse_line("RA001IOOOOOM")
+        # "RA001IMOOOOO" — M at position 6
+        r = parse_line("RA001IMOOOOO")
         assert isinstance(r, PRT3AreaStatus)
         assert r.arm_state == ARM_INSTANT
         assert r.zone_in_memory is True
@@ -296,7 +296,7 @@ class TestAreaStatus:
         assert r.zone_in_memory is False
 
     def test_all_flags_active(self):
-        # "RA001APTNASM": away, prog, trouble, not-ready, alarm, strobe, memory
+        # "RA001AMTNPAS": away, memory, trouble, not-ready, prog, alarm, strobe
         r = parse_line(fx.AREA_ALL_FLAGS)
         assert isinstance(r, PRT3AreaStatus)
         assert r.area == 1
@@ -318,14 +318,14 @@ class TestAreaStatus:
         assert r.alarm is False
 
     def test_alarm_and_strobe_from_fixture(self):
-        # "RA001AOOOASO": away, alarm, strobe
+        # "RA001AOOOOAS": away, alarm, strobe
         r = parse_line(fx.AREA_ARMED_ALARM_STROBE)
         assert r.arm_state == ARM_AWAY
         assert r.alarm is True
         assert r.strobe is True
 
     def test_zone_in_memory_from_fixture(self):
-        # "RA008IOOOOOM": instant, zone-in-memory
+        # "RA008IMOOOOO": instant, zone-in-memory
         r = parse_line(fx.AREA_ARMED_MEMORY)
         assert r.arm_state == ARM_INSTANT
         assert r.zone_in_memory is True
@@ -345,6 +345,10 @@ class TestAreaStatus:
     def test_unknown_arm_char_returns_none(self):
         # 'X' is not D/A/F/S/I
         assert parse_line("RA001XOOOOOO") is None
+
+    @pytest.mark.parametrize("line", ["RA001AOOOAOO", "RA001DOOOO?O", "RA001DOOOOOM"])
+    def test_invalid_flags_do_not_become_an_all_clear(self, line):
+        assert parse_line(line) is None
 
     def test_wrong_length_short_returns_none(self):
         assert parse_line("RA001DOOOOO") is None  # 11 chars

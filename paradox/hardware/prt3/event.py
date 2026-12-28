@@ -27,6 +27,14 @@ import logging
 import time
 
 from paradox.event import Event, EventLevel
+from paradox.hardware.prt3.adapter import arm_flags
+from paradox.hardware.prt3.parser import (
+    ARM_AWAY,
+    ARM_DISARMED,
+    ARM_FORCE,
+    ARM_INSTANT,
+    ARM_STAY,
+)
 
 logger = logging.getLogger("PAI").getChild(__name__)
 
@@ -35,6 +43,10 @@ logger = logging.getLogger("PAI").getChild(__name__)
 # Event group code table
 # PRT3 ASCII Programming Guide §System Event Group Codes
 # ---------------------------------------------------------------------------
+
+_ARMED = {"arm": True, "exit_delay": False, "entry_delay": False}
+_DISARMED = {**arm_flags(ARM_DISARMED), "exit_delay": False, "entry_delay": False}
+_DISARMED_AFTER_ALARM = {**_DISARMED, "audible_alarm": False}
 
 EVENT_MAP: dict = {
     # Zone status events (number = zone ID, area = affected area)
@@ -59,19 +71,19 @@ EVENT_MAP: dict = {
     # number = user/keyswitch ID, area = affected partition.
     # exit_delay cleared because the panel is now fully armed (delay is over)
     9:  {"type": "partition", "subtype": "arm",                "level": EventLevel.INFO,
-         "change": {"arm": True, "exit_delay": False},
+         "change": _ARMED,
          "tags": ["arm", "master"],
          "message": "Partition {label} armed by master"},
     10: {"type": "partition", "subtype": "arm",                "level": EventLevel.INFO,
-         "change": {"arm": True, "exit_delay": False},
+         "change": _ARMED,
          "tags": ["arm", "user"],
          "message": "Partition {label} armed by user"},
     11: {"type": "partition", "subtype": "arm",                "level": EventLevel.INFO,
-         "change": {"arm": True, "exit_delay": False},
+         "change": _ARMED,
          "tags": ["arm", "keyswitch"],
          "message": "Partition {label} armed via keyswitch"},
     12: {"type": "partition", "subtype": "arm",                "level": EventLevel.INFO,
-         "change": {"arm": True, "exit_delay": False},
+         "change": _ARMED,
          "tags": ["arm", "special"],
          "message": "Partition {label} special arm"},
 
@@ -79,35 +91,32 @@ EVENT_MAP: dict = {
     # number = user/keyswitch ID, area = affected partition.
     # exit_delay cleared because arming was cancelled (or disarm after full arm).
     13: {"type": "partition", "subtype": "disarm",             "level": EventLevel.INFO,
-         "change": {"arm": False, "exit_delay": False},
+         "change": _DISARMED,
          "tags": ["disarm", "master"],
          "message": "Partition {label} disarmed by master"},
     14: {"type": "partition", "subtype": "disarm",             "level": EventLevel.INFO,
-         "change": {"arm": False, "exit_delay": False},
+         "change": _DISARMED,
          "tags": ["disarm", "user"],
          "message": "Partition {label} disarmed by user"},
     15: {"type": "partition", "subtype": "disarm",             "level": EventLevel.INFO,
-         "change": {"arm": False, "exit_delay": False},
+         "change": _DISARMED,
          "tags": ["disarm", "keyswitch"],
          "message": "Partition {label} disarmed via keyswitch"},
-    # G016/G017 = Disarm after alarm (per spec G016=Master, G017=User, G018=Keyswitch).
-    # G017 also clears audible_alarm; G016/G018 mappings are kept change-equivalent
-    # to PAI's pre-spec-realignment behaviour to avoid behaviour drift for events
-    # we haven't observed from the user's panel — G013 was the critical fix.
+    # Disarm after alarm: G016=Master, G017=User, G018=Keyswitch.
     16: {"type": "partition", "subtype": "disarm",             "level": EventLevel.INFO,
-         "change": {"arm": False, "exit_delay": False},
+         "change": _DISARMED_AFTER_ALARM,
          "tags": ["disarm", "master", "alarm_cancel"],
          "message": "Partition {label} disarmed after alarm by master"},
     17: {"type": "partition", "subtype": "disarm",             "level": EventLevel.INFO,
-         "change": {"arm": False, "exit_delay": False, "audible_alarm": False},
+         "change": _DISARMED_AFTER_ALARM,
          "tags": ["disarm", "user", "alarm_cancel"],
          "message": "Partition {label} disarmed after alarm by user"},
-    18: {"type": "partition", "subtype": "alarm_cancelled",    "level": EventLevel.INFO,
-         "change": {"audible_alarm": False},
-         "tags": ["alarm", "cancel"],
-         "message": "Partition {label} alarm cancelled"},
+    18: {"type": "partition", "subtype": "disarm",             "level": EventLevel.INFO,
+         "change": _DISARMED_AFTER_ALARM,
+         "tags": ["disarm", "keyswitch", "alarm_cancel"],
+         "message": "Partition {label} disarmed after alarm via keyswitch"},
     20: {"type": "partition", "subtype": "disarm",             "level": EventLevel.INFO,
-         "change": {"arm": False, "exit_delay": False},
+         "change": _DISARMED,
          "tags": ["disarm", "special"],
          "message": "Partition {label} special disarm"},
 
@@ -215,11 +224,15 @@ EVENT_MAP: dict = {
 
     # Status events — periodic armed/trouble state broadcasts
     # area = affected partition; number = bit index within the status word
-    # G064: Status 1 — N000=armed, N001=arm_stay, N002=arm_force, N003=arm_instant
+    # Status 1 (ASCII guide p. 20). Only N000..003 identify an armed mode.
     64: {"type": "partition", "subtype": "status_armed",       "level": EventLevel.DEBUG,
          "change": {},
          "tags": ["status"],
-         "message": "Partition {label} Status-1 event (N{number})"},
+         "message": "Partition {label} Status-1 event (N{number})",
+         "number_overrides": {
+             number: {"change": {**arm_flags(mode), "exit_delay": False}}
+             for number, mode in enumerate((ARM_AWAY, ARM_FORCE, ARM_STAY, ARM_INSTANT))
+         }},
     # G065: Status 2 — N001=exit_delay, N002=entry_delay, N003=trouble, N004=alarm_in_memory
     # Per-N overrides are in "number_overrides"; this top-level entry is the fallback.
     65: {"type": "partition", "subtype": "status_update",      "level": EventLevel.DEBUG,
@@ -228,7 +241,7 @@ EVENT_MAP: dict = {
          "message": "Partition {label} Status-2 event (N{number})",
          "number_overrides": {
              # N=000 = Ready (no zones open) — informational; does NOT mean "exit delay cleared".
-             # exit_delay is cleared by arm/disarm events (G009-G020), not by Ready snapshots.
+             # A later arm/disarm event or an armed RA reply ends the exit delay.
              # N=001: exit delay started → show HA "arming" state
              1: {"subtype": "exit_delay",  "level": EventLevel.INFO,
                  "change": {"exit_delay": True},
@@ -247,9 +260,15 @@ EVENT_MAP: dict = {
 }
 
 
-# ---------------------------------------------------------------------------
-# PRT3Event
-# ---------------------------------------------------------------------------
+def event_descriptor(message):
+    """Resolve the same property changes for dispatch and in-flight polls."""
+    descriptor = EVENT_MAP.get(message.group)
+    if descriptor is not None:
+        override = descriptor.get("number_overrides", {}).get(message.number)
+        if override:
+            return {**descriptor, **override}
+    return descriptor
+
 
 class PRT3Event(Event):
     """
@@ -272,14 +291,7 @@ class PRT3Event(Event):
         :returns:              PRT3Event with level, type, subtype, change,
                                tags, message, and additional_data populated.
         """
-        descriptor = EVENT_MAP.get(prt3_event.group)
-
-        # Apply per-N overrides declared in EVENT_MAP[group]["number_overrides"].
-        # This keeps EVENT_MAP as the single source of truth for all per-N rules.
-        if descriptor is not None:
-            overrides = descriptor.get("number_overrides")
-            if overrides and prt3_event.number in overrides:
-                descriptor = {**descriptor, **overrides[prt3_event.number]}
+        descriptor = event_descriptor(prt3_event)
 
         if descriptor is None:
             logger.debug(

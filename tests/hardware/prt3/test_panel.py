@@ -169,6 +169,32 @@ async def test_request_status_returns_flat_dict(core, panel, monkeypatch):
     assert result["zone_open"][1] is True
 
 
+@pytest.mark.parametrize("snapshot,event", [
+    (b"RA001DOOOOOO", b"G064N000A001"),
+    (b"RA001SOOOOOO", b"G014N001A001"),
+])
+async def test_mid_poll_event_supersedes_old_mode(panel, monkeypatch, snapshot, event):
+    """A keypad event can arrive while PAI polls zones after reading areas."""
+    monkeypatch.setattr("paradox.hardware.prt3.panel.cfg.PRT3_MAX_AREAS", 2)
+    monkeypatch.setattr("paradox.hardware.prt3.panel.cfg.PRT3_MAX_ZONES", 1)
+
+    async def reply(command, predicate):
+        if command.startswith(b"RA001"):
+            return panel.parse_message(snapshot)
+        if command.startswith(b"RA002"):
+            return panel.parse_message(b"RA002SOOOOOO")
+        panel.parse_message(event)
+        return panel.parse_message(b"RZ001COOOO")
+
+    monkeypatch.setattr(panel, "_prt3_send_wait", reply)
+    status = await panel.request_status(0)
+    assert status["partition_arm"] == {2: True}
+    assert status["partition_arm_stay"] == {2: True}
+    assert status["partition_exit_delay"] == {2: False}
+    assert status["partition_ready_status"] == {1: True, 2: True}
+    assert status["zone_open"] == {1: False}
+
+
 async def test_request_status_skips_fail_areas(core, panel, monkeypatch):
     """Areas returning &fail are silently excluded from the result."""
     from paradox.config import config as cfg

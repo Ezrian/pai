@@ -41,12 +41,14 @@ from typing import Optional
 from paradox.config import config as cfg
 from paradox.hardware.panel import Panel
 from paradox.hardware.prt3 import adapter, encoder
+from paradox.hardware.prt3.event import event_descriptor
 from paradox.hardware.prt3.parser import (
     PRT3AreaStatus,
     PRT3BufferFull,
     PRT3CommandEcho,
     PRT3CommStatus,
     PRT3LabelReply,
+    PRT3SystemEvent,
     PRT3ZoneStatus,
     parse_line,
 )
@@ -97,6 +99,9 @@ class PRT3Panel(Panel):
         # variable_message_length=False: PRT3Protocol.variable_message_length()
         # is a no-op; the Panel base class must not try to manage lengths.
         super().__init__(core, variable_message_length=False)
+        # Live events can arrive between a partition reply and the last zone
+        # reply. Track which fields of each buffered snapshot are now stale.
+        self._superseded = {}
         # Warn if the configured zone count means each poll cycle could exceed
         # half of KEEP_ALIVE_INTERVAL (in the worst-case all-timeout scenario).
         if cfg.PRT3_MAX_ZONES * cfg.IO_TIMEOUT > cfg.KEEP_ALIVE_INTERVAL / 2:
@@ -146,7 +151,19 @@ class PRT3Panel(Panel):
         except (UnicodeDecodeError, AttributeError):
             logger.warning("PRT3: non-ASCII message: %r", message)
             return None
-        return parse_line(line)
+        msg = parse_line(line)
+        if isinstance(msg, PRT3AreaStatus):
+            self._superseded[msg.area] = set()
+        elif isinstance(msg, PRT3SystemEvent):
+            descriptor = event_descriptor(msg)
+            if descriptor and descriptor["type"] == "partition":
+                for area, stale in self._superseded.items():
+                    if msg.area in (area, 0, 255):
+                        change = descriptor["change"]
+                        stale.update(change)
+                        if "arm" in change:
+                            stale.update(("arm_stay", "arm_force", "arm_away"))
+        return msg
 
     # ------------------------------------------------------------------
     # Internal request/reply helper
@@ -421,9 +438,14 @@ class PRT3Panel(Panel):
         Timeouts per-element are logged as warnings; the poll loop tolerates
         missing replies via the deep_merge / StatusRequestException path.
         """
+        self._superseded.clear()
         area_msgs = await self._poll_area_statuses()
         zone_msgs = await self._poll_zone_statuses()
-        return adapter.build_flat_status(area_msgs, zone_msgs)
+        status = adapter.build_flat_status(area_msgs, zone_msgs)
+        for area, stale in self._superseded.items():
+            for prop in stale:
+                status.get(f"partition_{prop}", {}).pop(area, None)
+        return status
 
     # ------------------------------------------------------------------
     # Control — partitions
