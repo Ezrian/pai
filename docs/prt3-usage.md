@@ -22,6 +22,30 @@ are otherwise inaccessible.
 
 ---
 
+## Home Assistant zone classes
+
+Use `PRT3_ZONE_CLASSES` to assign a Home Assistant binary sensor class by
+panel zone number. For example, in `pai.conf`:
+
+```python
+PRT3_ZONE_CLASSES = [
+    {"zones": "2,4-6", "device_class": "door"},
+    {"zones": "10", "device_class": "window"},
+]
+```
+
+Choose from `motion`, `door`, `window`, `opening`, `problem`, `safety`,
+`moisture`, `smoke`, `carbon_monoxide` or `heat`. Numbers must be unique
+across rows and in the range 1–192. The list defaults to empty. Unlisted
+zones keep the original `motion` class. The list does not enable extra zones
+or override polling limits.
+
+Restart PAI to republish discovery. Only the class of the `open` entity
+changes. Topic names, IDs, payloads and tamper sensors stay the same.
+Verify the meaning of the contact before labeling a hazard sensor. PAI
+can also report a tampered zone as open. A class does not distinguish
+tamper from an actual alarm.
+
 ## Hardware setup
 
 1. Connect the Paradox PRT3 module to the panel's combus.

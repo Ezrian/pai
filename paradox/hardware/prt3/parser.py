@@ -234,6 +234,10 @@ def parse_line(line: str) -> Optional[PRT3Message]:
          failed info commands (e.g. ``RA001&fail``) that fall through.
       4. Unknown lines → WARNING + None.
     """
+    # USB adapters can prefix a valid first reply with NUL padding. Only
+    # trim the frame boundary, never repair bytes within a status or echo.
+    if line and line[0] == "\x00":
+        line = line.lstrip("\x00")
     if not line:
         return None
 

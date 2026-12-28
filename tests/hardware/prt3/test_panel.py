@@ -90,6 +90,30 @@ async def test_initialize_communication_ok(core, panel):
     assert await panel.initialize_communication(None) is True
 
 
+async def test_probe_ignores_leading_usb_nuls(core, panel):
+    from paradox.connections.prt3.protocol import PRT3Protocol
+
+    # The extra bytes may arrive before the ASCII reply, in another read.
+    protocol = PRT3Protocol(core.connection)
+    protocol.data_received(b"\x00")
+    protocol.data_received(b"\x00RA001DOOOOOO\r")
+    frame = core.connection.on_message.call_args.args[0]
+    response = panel.parse_message(frame, direction="frompanel")
+    assert isinstance(response, PRT3AreaStatus)
+    assert response.area == 1 and response.arm_state == ARM_DISARMED
+    core.connection.wait_for_message.side_effect = [asyncio.TimeoutError, response]
+    assert await panel.initialize_communication(None)
+    core.connection.write.assert_called_once_with(b"RA001\r")
+
+
+@pytest.mark.parametrize("frame", [
+    b"\x00\x00\r", b"RA001D\x00OOOOO\r", b"RA001DOOOOOO\x00\r",
+    b"\x00RA001XOOOOOO\r", b"\x00G001N0\x001A001\r",
+])
+def test_nul_padding_does_not_repair_corrupt_frames(panel, frame):
+    assert panel.parse_message(frame, direction="frompanel") is None
+
+
 async def test_initialize_communication_fail(core, panel):
     core.connection.wait_for_message = AsyncMock(return_value=PRT3CommStatus(ok=False))
     assert await panel.initialize_communication(None) is False
