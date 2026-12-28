@@ -26,8 +26,9 @@ are otherwise inaccessible.
 
 1. Connect the Paradox PRT3 module to the panel's combus.
 2. Wire the PRT3's DB9 serial port to a USB-to-serial adapter on your host.
-3. Confirm the PRT3 baud rate matches your config (factory default: 9600 baud,
-   though some panels ship set to 19200 — check your PRT3 module's DIP switches).
+3. Set `PRT3_SERIAL_BAUD` to the rate already configured on the module.
+   For a module running at 57600 baud, use `PRT3_SERIAL_BAUD = 57600`.
+   The separate `SERIAL_BAUD` setting applies only to binary serial connections.
 
 ---
 
@@ -39,7 +40,7 @@ Set `CONNECTION_TYPE = 'PRT3'` and configure the PRT3 section in `pai.conf`:
 CONNECTION_TYPE = 'PRT3'
 
 PRT3_SERIAL_PORT = '/dev/ttyUSB0'   # Port the PRT3 module is attached to
-PRT3_SERIAL_BAUD = 9600             # Must be 9600 or 19200 — matches PRT3 DIP switch setting
+PRT3_SERIAL_BAUD = 9600             # Use 9600, 19200 or 57600 to match the module
 
 # User code for arm/disarm commands.  Must be 1–6 digits, or leave empty
 # to use quick-arm (requires One-Touch Arming enabled on the panel).

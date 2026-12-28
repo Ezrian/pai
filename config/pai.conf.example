@@ -31,7 +31,7 @@ import logging
 ### PRT3 ASCII Printer Module Connection
 # CONNECTION_TYPE = 'PRT3'
 # PRT3_SERIAL_PORT = '/dev/ttyUSB0'   # Serial port the PRT3 module is attached to
-# PRT3_SERIAL_BAUD = 9600             # PRT3 fixed baud rate (9600)
+# PRT3_SERIAL_BAUD = 9600             # Match the module: 9600, 19200 or 57600
 # PRT3_USER_CODE = ''                 # User code for arm/disarm (e.g. '1234').
 #                                     # Leave empty to use quick-arm (requires
 #                                     # One-Touch Arming enabled on the panel).

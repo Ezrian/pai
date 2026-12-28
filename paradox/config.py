@@ -39,8 +39,8 @@ class Config:
         "PRT3_SERIAL_BAUD": (
             9600,
             int,
-            [9600, 19200],
-        ),  # Hardware DIP-switch baud: 9600 or 19200
+            [9600, 19200, 57600],
+        ),  # Match the baud rate configured on the PRT3
         "PRT3_MAX_AREAS": (8, int, (1, 8)),  # Number of areas on the panel
         "PRT3_MAX_ZONES": (
             96,
