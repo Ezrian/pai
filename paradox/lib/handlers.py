@@ -43,7 +43,8 @@ class FutureHandler(Handler, asyncio.Future):
 
     def can_handle(self, data) -> bool:
         if self.done():
-            raise AlreadyHandledError()
+            # A second frame may arrive before wait_until_complete removes us.
+            return False
         if callable(self._check_fn):
             return self._check_fn(data)
         return True
@@ -110,7 +111,7 @@ class HandlerRegistry:
         :return:
         """
         handled = False
-        for handler in self._handlers:
+        for handler in tuple(self._handlers):
             try:
                 if handler.can_handle(data):
                     handled = True

@@ -36,11 +36,13 @@ PRT3EventHandler to be registered — this is Phase 3 / runtime wiring work.
 
 import asyncio
 import logging
+from time import monotonic
 from typing import Optional
 
-from paradox.config import config as cfg
+from paradox.config import config as cfg, get_limits_for_type
 from paradox.hardware.panel import Panel
 from paradox.hardware.prt3 import adapter, encoder
+from paradox.hardware.prt3.diagnostics import PRT3Diagnostics
 from paradox.hardware.prt3.event import event_descriptor
 from paradox.hardware.prt3.parser import (
     PRT3AreaStatus,
@@ -95,30 +97,30 @@ class PRT3Panel(Panel):
     # all configured areas and zones internally.
     status_request_addresses = [0]
 
-    def __init__(self, core):
+    @staticmethod
+    def _zone_ids():
+        ids = range(1, cfg.PRT3_MAX_ZONES + 1)
+        limits = get_limits_for_type("zone")
+        if limits is None:
+            return ids
+        selected = set(limits)
+        return [zone for zone in ids if zone in selected]
+
+    def __init__(self, core, diagnostics=None):
         # variable_message_length=False: PRT3Protocol.variable_message_length()
         # is a no-op; the Panel base class must not try to manage lengths.
         super().__init__(core, variable_message_length=False)
         # Live events can arrive between a partition reply and the last zone
         # reply. Track which fields of each buffered snapshot are now stale.
         self._superseded = {}
-        # Warn if the configured zone count means each poll cycle could exceed
-        # half of KEEP_ALIVE_INTERVAL (in the worst-case all-timeout scenario).
-        if cfg.PRT3_MAX_ZONES * cfg.IO_TIMEOUT > cfg.KEEP_ALIVE_INTERVAL / 2:
-            logger.warning(
-                "PRT3: polling %d zones at %.1f s timeout may take up to %.0f s per "
-                "cycle (KEEP_ALIVE_INTERVAL=%d s) — consider reducing PRT3_MAX_ZONES",
-                cfg.PRT3_MAX_ZONES,
-                cfg.IO_TIMEOUT,
-                cfg.PRT3_MAX_ZONES * cfg.IO_TIMEOUT,
-                cfg.KEEP_ALIVE_INTERVAL,
-            )
+        self.diagnostics = diagnostics if diagnostics is not None else PRT3Diagnostics()
+        zone_count = len(self._zone_ids())
         # Labels are loaded serially at startup; with PRT3_MAX_USERS=999 and
         # IO_TIMEOUT=0.5 the worst-case (all timeouts) is ~8 min just for users.
         # Warn when the combined worst-case load time exceeds 2 min so it
         # doesn't fire on the default 8+96+32 config.
         label_load_seconds = (
-            cfg.PRT3_MAX_AREAS + cfg.PRT3_MAX_ZONES + cfg.PRT3_MAX_USERS
+            cfg.PRT3_MAX_AREAS + zone_count + cfg.PRT3_MAX_USERS
         ) * cfg.IO_TIMEOUT
         if label_load_seconds > 120:
             logger.warning(
@@ -127,7 +129,7 @@ class PRT3Panel(Panel):
                 "consider reducing PRT3_MAX_USERS / PRT3_MAX_ZONES",
                 label_load_seconds,
                 cfg.PRT3_MAX_AREAS,
-                cfg.PRT3_MAX_ZONES,
+                zone_count,
                 cfg.PRT3_MAX_USERS,
                 cfg.IO_TIMEOUT,
             )
@@ -149,9 +151,16 @@ class PRT3Panel(Panel):
         try:
             line = message.decode("ascii").rstrip("\r")
         except (UnicodeDecodeError, AttributeError):
-            logger.warning("PRT3: non-ASCII message: %r", message)
+            self.diagnostics.invalid_frames += 1
+            logger.warning("PRT3: non-ASCII message")
             return None
         msg = parse_line(line)
+        if msg is None:
+            if line.strip("\x00\r\n "):
+                self.diagnostics.invalid_frames += 1
+            return None
+        if not isinstance(msg, PRT3BufferFull) and getattr(msg, "ok", True):
+            self.diagnostics.received()
         if isinstance(msg, PRT3AreaStatus):
             self._superseded[msg.area] = set()
         elif isinstance(msg, PRT3SystemEvent):
@@ -204,9 +213,11 @@ class PRT3Panel(Panel):
                     result = await self.core.connection.wait_for_message(
                         buffer_full_or_match, timeout=cfg.IO_TIMEOUT
                     )
+                    if result is None:
+                        raise asyncio.TimeoutError
                     if isinstance(result, PRT3BufferFull):
                         logger.warning(
-                            "PRT3: buffer full on attempt %d/%d, retrying: %s",
+                            "PRT3: buffer full on attempt %d/%d: %s",
                             attempt,
                             retries,
                             command_bytes[:5],  # [:5] excludes user code
@@ -319,7 +330,8 @@ class PRT3Panel(Panel):
     ) -> list:
         """Fetch labels for one element type (area/zone/user) via ASCII commands."""
         replies = []
-        for i in range(1, max_count + 1):
+        ids = self._zone_ids() if element_type == "zone" else range(1, max_count + 1)
+        for i in ids:
             cmd = cmd_fn(i)
             expected_cmd = f"{prefix}{i:03d}"
             msg = await self._prt3_send_wait(
@@ -388,19 +400,21 @@ class PRT3Panel(Panel):
                     (isinstance(m, PRT3AreaStatus) and m.area == a)
                     or (isinstance(m, PRT3CommandEcho) and m.cmd == ec)
                 ),
+                retries=2,
             )
             if isinstance(msg, PRT3AreaStatus):
                 msgs.append(msg)
             elif isinstance(msg, PRT3CommandEcho) and not msg.ok:
                 logger.debug("PRT3: area %d status not found", area)
             elif msg is None:
-                logger.warning("PRT3: timeout polling area %d status", area)
+                self.diagnostics.failed_reads += 1
+                logger.warning("PRT3: area %d status unavailable after two attempts", area)
         return msgs
 
     async def _poll_zone_statuses(self) -> list:
         """Poll RZ{nnn} for all configured zones; return PRT3ZoneStatus list."""
         msgs = []
-        for zone in range(1, cfg.PRT3_MAX_ZONES + 1):
+        for zone in self._zone_ids():
             cmd = encoder.encode_zone_status_request(zone)
             expected_cmd = f"RZ{zone:03d}"
             msg = await self._prt3_send_wait(
@@ -409,13 +423,15 @@ class PRT3Panel(Panel):
                     (isinstance(m, PRT3ZoneStatus) and m.zone == z)
                     or (isinstance(m, PRT3CommandEcho) and m.cmd == ec)
                 ),
+                retries=2,
             )
             if isinstance(msg, PRT3ZoneStatus):
                 msgs.append(msg)
             elif isinstance(msg, PRT3CommandEcho) and not msg.ok:
                 logger.debug("PRT3: zone %d status not found", zone)
             elif msg is None:
-                logger.warning("PRT3: timeout polling zone %d status", zone)
+                self.diagnostics.failed_reads += 1
+                logger.warning("PRT3: zone %d status unavailable after two attempts", zone)
         return msgs
 
     async def request_status(self, nr: int) -> dict:
@@ -438,6 +454,7 @@ class PRT3Panel(Panel):
         Timeouts per-element are logged as warnings; the poll loop tolerates
         missing replies via the deep_merge / StatusRequestException path.
         """
+        started = monotonic()
         self._superseded.clear()
         area_msgs = await self._poll_area_statuses()
         zone_msgs = await self._poll_zone_statuses()
@@ -445,6 +462,13 @@ class PRT3Panel(Panel):
         for area, stale in self._superseded.items():
             for prop in stale:
                 status.get(f"partition_{prop}", {}).pop(area, None)
+        duration = monotonic() - started
+        self.diagnostics.poll_duration = round(duration, 3)
+        if duration > cfg.KEEP_ALIVE_INTERVAL:
+            logger.warning(
+                "PRT3: poll took %.2f s (KEEP_ALIVE_INTERVAL=%s s)",
+                duration, cfg.KEEP_ALIVE_INTERVAL,
+            )
         return status
 
     # ------------------------------------------------------------------

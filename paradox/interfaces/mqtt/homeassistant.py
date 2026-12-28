@@ -15,6 +15,7 @@ from .core import AbstractMQTTInterface
 from .entities.abstract_entity import AbstractEntity
 from .entities.device import Device
 from .entities.factory import MQTTAutodiscoveryEntityFactory
+from .entities.sensor import PRT3DiagnosticSensor
 
 logger = logging.getLogger("PAI").getChild(__name__)
 
@@ -58,6 +59,18 @@ class HomeAssistantMQTTInterface(AbstractMQTTInterface):
         ps.subscribe(panel_detected_future, "panel_detected")
         ps.subscribe(self._handle_labels_loaded, "labels_loaded")
         ps.subscribe(first_status_update_future, "status_update")
+        if cfg.CONNECTION_TYPE == "PRT3":
+            ps.subscribe(self._publish_prt3_diagnostics, "status_update")
+
+    def _publish_prt3_diagnostics(self, status):
+        diagnostics = getattr(self.alarm, "prt3_diagnostics", None)
+        if diagnostics is not None and diagnostics.poll_duration is not None:
+            self.publish(
+                PRT3DiagnosticSensor.topic(),
+                json.dumps(diagnostics.snapshot()),
+                0,
+                cfg.MQTT_RETAIN,
+            )
 
     def on_connect(self, client, userdata, connect_flags, reason_code, properties=None):
         # TODO: do not create connected_future, use some other
@@ -78,6 +91,9 @@ class HomeAssistantMQTTInterface(AbstractMQTTInterface):
         self.entity_factory.set_device(Device(panel))
 
         self._publish_pai_state_sensor_config()
+        if cfg.CONNECTION_TYPE == "PRT3":
+            for sensor in self.entity_factory.make_prt3_diagnostics():
+                self._publish_config(sensor)
 
         if "partition" in status:
             self._publish_partition_configs(status["partition"])

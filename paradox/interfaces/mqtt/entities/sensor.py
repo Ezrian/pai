@@ -1,3 +1,4 @@
+from paradox.config import config as cfg
 from paradox.interfaces.mqtt.entities.abstract_entity import AbstractEntity
 from paradox.lib.utils import sanitize_key
 
@@ -28,6 +29,47 @@ class PAIStatusSensor(AbstractEntity):
     @property
     def entity_name(self):
         return "PAI Status"
+
+
+class PRT3DiagnosticSensor(AbstractEntity):
+    metrics = {
+        "uptime": ("Connection uptime", "duration"),
+        "last_communication": ("Last communication", "timestamp"),
+        "reconnections": ("Reconnections", None),
+        "failed_reads": ("Failed reads", None),
+        "invalid_frames": ("Invalid frames", None),
+        "poll_duration": ("Last poll duration", "duration"),
+    }
+
+    def __init__(self, metric, device, availability_topic):
+        super().__init__(device, availability_topic)
+        self.hass_entity_type = "sensor"
+        self.pai_entity_type = "diagnostic"
+        self.key = "prt3"
+        self.property = metric
+
+    @staticmethod
+    def topic():
+        return f"{cfg.MQTT_BASE_TOPIC}/diagnostics/prt3"
+
+    @property
+    def state_topic(self):
+        return self.topic()
+
+    @property
+    def entity_name(self):
+        return self.metrics[self.property][0]
+
+    def serialize(self):
+        config = super().serialize()
+        config["entity_category"] = "diagnostic"
+        config["value_template"] = "{{ value_json." + self.property + " }}"
+        device_class = self.metrics[self.property][1]
+        if device_class:
+            config["device_class"] = device_class
+        if device_class == "duration":
+            config["unit_of_measurement"] = "s"
+        return config
 
 
 class ZoneNumericSensor(AbstractEntity):
