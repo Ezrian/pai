@@ -4,6 +4,42 @@ import re
 import sys
 
 
+PRT3_DEVICE_CLASSES = (
+    "motion", "door", "window", "opening", "problem", "safety",
+    "moisture", "smoke", "carbon_monoxide", "heat",
+)
+
+
+def _prt3_zone_classes(groups):
+    """Validate Supervisor rows and index discovery classes by panel zone ID."""
+    classes = {}
+    for index, group in enumerate(groups, 1):
+        field = f"PRT3_ZONE_CLASSES row {index}"
+        if not isinstance(group, dict) or set(group) != {"zones", "device_class"}:
+            raise ValueError(f"{field} requires zones and device_class")
+        device_class = group["device_class"]
+        if device_class not in PRT3_DEVICE_CLASSES:
+            raise ValueError(f"{field} has an unsupported device_class")
+        zones = group["zones"]
+        if type(zones) is int:
+            zones = str(zones)
+        if not isinstance(zones, str):
+            raise ValueError(f"{field} requires zone numbers or ranges")
+        for part in zones.split(","):
+            match = re.fullmatch(r"([0-9]{1,3})(?:\s*-\s*([0-9]{1,3}))?", part.strip())
+            if not match:
+                raise ValueError(f"{field} contains an invalid zone or range")
+            start = int(match[1])
+            end = int(match[2] or match[1])
+            if not 1 <= start <= end <= 192:
+                raise ValueError(f"{field} requires ascending zone numbers in 1..192")
+            for number in range(start, end + 1):
+                if number in classes:
+                    raise ValueError(f"{field} repeats zone {number}")
+                classes[number] = device_class
+    return classes
+
+
 class Config:
     DEFAULTS = {
         "LOGGING_LEVEL_CONSOLE": logging.INFO,  # See documentation of Logging package
@@ -42,6 +78,7 @@ class Config:
             [9600, 19200, 57600],
         ),  # Match the baud rate configured on the PRT3
         "PRT3_MAX_AREAS": (8, int, (1, 8)),  # Number of areas on the panel
+        "PRT3_ZONE_CLASSES": [],  # Optional HA discovery overrides for zone open sensors
         "PRT3_MAX_ZONES": (
             96,
             int,
@@ -330,6 +367,7 @@ class Config:
 
     def __init__(self):
         self._reset_defaults()
+        self.prt3_zone_classes = {}
 
     def load(self, alt_location=None):
         self.CONFIG_LOADED = False
@@ -403,6 +441,7 @@ class Config:
             sys.stderr.write(err + "\n")
             raise ValueError(err)
 
+        self.prt3_zone_classes = _prt3_zone_classes(entries.get("PRT3_ZONE_CLASSES", []))
         self.CONFIG_LOADED = True
 
     def _update_from_environment(self, entries):
