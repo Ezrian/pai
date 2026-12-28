@@ -912,8 +912,13 @@ class Paradox:
         if not evt.change:
             return
         if evt.type == "partition" and evt.id in (0, 255):
-            # Global event: broadcast to every known partition (area=0/255 per spec).
-            for pid in self.storage.get_container("partition").keys():
+            partitions = self.storage.get_container("partition")
+            # G064 A255 identifies at least one area, not which one. Let
+            # fresh RA replies resolve the modes on multi-area systems.
+            if evt.id == 255 and evt.subtype == "status_armed" and len(partitions) != 1:
+                self.request_status_refresh()
+                return
+            for pid in partitions.keys():
                 self.storage.update_container_object("partition", pid, evt.change)
         else:
             self.storage.update_container_object(evt.type, evt.id, evt.change)
@@ -1006,7 +1011,7 @@ class Paradox:
         if cfg.SYNC_TIME:
             asyncio.create_task(self.sync_time())
 
-    _ARM_FREEZE_KEYS = frozenset({"arm", "arm_stay", "arm_away", "arm_force"})
+    _ARM_FREEZE_KEYS = frozenset({"arm", "arm_stay", "arm_away", "arm_force", "exit_delay"})
 
     def _filter_arm_freeze(self, element_type, element_key, status, now):
         """Drop arm-related keys from a partition status dict within the post-disarm freeze window."""
@@ -1089,7 +1094,9 @@ class Paradox:
             else:
                 change["target_state"] = change["current_state"] = "disarmed"
 
-            if properties.get("exit_delay"):  # Redefine if pending
+            if properties.get("exit_delay") and not (
+                cfg.CONNECTION_TYPE == "PRT3" and change["current_state"] == "triggered"
+            ):
                 change["current_state"] = "arming"
 
             self.storage.update_container_object("partition", properties["key"], change)

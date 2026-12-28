@@ -165,9 +165,9 @@ ASCII Programming Guide §"System Event Group Codes" (page 18):
 | 013 | Disarm with Master | `arm=False, exit_delay=False` |
 | 014 | Disarm with User Code | `arm=False, exit_delay=False` |
 | 015 | Disarm with Keyswitch | `arm=False, exit_delay=False` |
-| 016 | Disarm after alarm with Master | `arm=False, exit_delay=False` |
-| 017 | Disarm after alarm with User Code | `arm=False, exit_delay=False, audible_alarm=False` |
-| 064 | Status 1 (Armed/Stay/Force/Instant/etc.) | informational |
+| 016–018 | Disarm after alarm (master, user, keyswitch) | Clear mode, delays and area alarm |
+| 064 N=000–003 | Armed, force, stay, instant respectively | Replace mode flags and clear exit delay |
+| 064 N=004–007 | Status indicators | No change to arm mode |
 | 065 N=001 | Exit Delay flag active | `exit_delay=True` |
 | 065 N=002 | Entry Delay flag active | `entry_delay=True` |
 | 065 N=000 | Ready (no zones open) — informational | no change |
@@ -175,12 +175,23 @@ ASCII Programming Guide §"System Event Group Codes" (page 18):
 **Important:** G065 N=000 is the *Ready* status flag, not a "delay cleared"
 signal.  It can fire while exit delay is still active (an area can be Ready
 *and* in Exit Delay simultaneously — Ready means no zones are open).
-`exit_delay` is cleared by arm/disarm events, not by Ready snapshots.
+Home Assistant receives `arming` while the exit delay is active. An arm or
+disarm event ends it. An armed RA snapshot also ends it if the keypad event
+was missed. A disarmed RA alone is ambiguous during countdown and leaves
+the delay intact. Disarm events reset all mode flags so a previous stay
+mode cannot survive the next arm. A reported alarm takes precedence.
+
+The [PRT3 ASCII guide](https://paradox.ee/wp-content/uploads/2024/02/ASCII.pdf#page=14)
+places memory, trouble, readiness, programming, alarm and strobe in bytes
+7–12 of an RA reply. A memory or strobe flag alone does not indicate an
+active alarm. During a zone scan, newer partition events supersede the
+corresponding fields in any buffered area replies.
 
 **Area field for G014:** the spec table shows `001-008` (specific area), but
 on at least some firmware revisions a global keypad disarm fires `G014…A000`.
-Partition events with `area ∈ {0, 255}` are broadcast to every known partition
-in `Paradox.handle_prt3_event_message` so the change isn't silently dropped.
+The legacy broadcast for disarms with area 0 or 255 is retained. For G064
+mode changes, 255 means at least one area. If multiple partitions are
+known, PAI requests a refresh instead of assigning one mode to all of them.
 
 ### 3. Optimistic update on command echo (`paradox/paradox.py:control_partition`)
 

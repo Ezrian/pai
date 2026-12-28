@@ -29,14 +29,14 @@ Echo rules:
   - Info commands (RA/RZ/ZL/AL/UL): reply is first-5 + data (no separate &OK)
   - A failed info command still produces first-5 + &fail
 
-Flag layout for RA{nnn}XPTNASMM (positions 5-11, zero-indexed from start):
+Flag layout for RA{nnn}XMTNPAS (ASCII Programming Guide, p. 13, zero-based):
   [5] arm state: D=disarmed A=armed_away F=armed_force S=armed_stay I=armed_instant
-  [6] P=in_programming  / O=no
+  [6] M=zone_in_memory  / O=no
   [7] T=trouble         / O=no
   [8] N=not_ready       / O=ready
-  [9] A=alarm           / O=no
-  [10] S=strobe         / O=no
-  [11] M=zone_in_memory / O=no
+  [9] P=in_programming  / O=no
+  [10] A=alarm          / O=no
+  [11] S=strobe         / O=no
 
 Flag layout for RZ{nnn}XAFSL (positions 5-9):
   [5] open state: C=closed  O=open  T=tampered  F=fire_loop_trouble
@@ -317,15 +317,19 @@ def _parse_area_status(line: str) -> Optional[PRT3AreaStatus]:
             line,
         )
         return None
+    # A damaged reply must not silently clear a previously reported alarm.
+    if any(value not in ("O", active) for value, active in zip(line[6:], "MTNPAS")):
+        logger.warning("PRT3 parser: invalid status flags for area %d", area)
+        return None
     return PRT3AreaStatus(
         area=area,
         arm_state=arm_state,
-        in_programming=(line[6] == "P"),
+        zone_in_memory=(line[6] == "M"),
         trouble=(line[7] == "T"),
         not_ready=(line[8] == "N"),
-        alarm=(line[9] == "A"),
-        strobe=(line[10] == "S"),
-        zone_in_memory=(line[11] == "M"),
+        in_programming=(line[9] == "P"),
+        alarm=(line[10] == "A"),
+        strobe=(line[11] == "S"),
     )
 
 

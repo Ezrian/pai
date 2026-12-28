@@ -63,22 +63,22 @@ AREA_ARMED_STAY         = "RA003SOOOOOO"
 AREA_ARMED_INSTANT      = "RA004IOOOOOO"
 
 # Armed instant, zone in memory only
-AREA_ARMED_MEMORY       = "RA008IOOOOOM"
+AREA_ARMED_MEMORY       = "RA008IMOOOOO"
 
 # Armed away — alarm active, strobe active
-AREA_ARMED_ALARM_STROBE = "RA001AOOOASO"
+AREA_ARMED_ALARM_STROBE = "RA001AOOOOAS"
 
 # Armed away — alarm active, no strobe
-AREA_ARMED_ALARM        = "RA001AOOOAOO"
+AREA_ARMED_ALARM        = "RA001AOOOOAO"
 
 # Stay armed — trouble active, area not ready
 AREA_STAY_TROUBLE       = "RA003SOTNOOO"
 
 # Disarmed — in programming
-AREA_IN_PROGRAMMING     = "RA001DPOOOOO"
+AREA_IN_PROGRAMMING     = "RA001DOOOPOO"
 
-# All flags active (armed away, prog, trouble, not-ready, alarm, strobe, memory)
-AREA_ALL_FLAGS          = "RA001APTNASM"
+# All flags active (armed away, memory, trouble, not-ready, prog, alarm, strobe)
+AREA_ALL_FLAGS          = "RA001AMTNPAS"
 
 # Max area number (8), disarmed, all clear
 AREA_MAX_NUMBER         = "RA008DOOOOOO"

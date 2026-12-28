@@ -76,6 +76,12 @@ _ARM_STATE_FLAGS: Dict[str, Tuple[bool, bool, bool, bool]] = {
 }
 
 
+def arm_flags(arm_state: str) -> dict:
+    """Replace all mode bits together when the module identifies a mode."""
+    arm, stay, away, force = _ARM_STATE_FLAGS[arm_state]
+    return {"arm": arm, "arm_stay": stay, "arm_away": away, "arm_force": force}
+
+
 def partition_status_from_area(msg: PRT3AreaStatus) -> dict:
     """
     Map a PRT3AreaStatus to a PAI partition property dict.
@@ -83,18 +89,19 @@ def partition_status_from_area(msg: PRT3AreaStatus) -> dict:
     All keys match PAI's property_map and the format expected by
     MemoryStorage.update_container_object().
     """
-    arm, arm_stay, arm_away, arm_force = _ARM_STATE_FLAGS[msg.arm_state]
-    return {
-        "arm":              arm,
-        "arm_stay":         arm_stay,
-        "arm_away":         arm_away,
-        "arm_force":        arm_force,
+    status = {
+        **arm_flags(msg.arm_state),
         "trouble":          msg.trouble,
         "ready_status":     not msg.not_ready,   # PRT3 says 'not_ready'; PAI says 'ready'
         "audible_alarm":    msg.alarm,            # area alarm flag → siren active
         "strobe_alarm":     msg.strobe,
         "alarms_in_memory": msg.zone_in_memory,
     }
+    # A disarmed snapshot is normal during countdown. Only a confirmed
+    # armed mode or an active alarm supersedes the pending exit delay.
+    if status["arm"] or msg.alarm:
+        status["exit_delay"] = False
+    return status
 
 
 # ---------------------------------------------------------------------------
