@@ -40,8 +40,13 @@ across rows and in the range 1–192. The list defaults to empty. Unlisted
 zones keep the original `motion` class. The list does not enable extra zones
 or override polling limits.
 
-Restart PAI to republish discovery. Only the class of the `open` entity
-changes. Topic names, IDs, payloads and tamper sensors stay the same.
+Restart PAI to republish discovery. The configured class applies only to
+`open`. The separate tamper sensor uses the `tamper` class. Both inherit
+their localized names from Home Assistant. The zone label remains the
+device name, so the contact and tamper names no longer repeat it.
+An explicit `MQTT_HOMEASSISTANT_ENTITY_PREFIX` preserves custom prefixed
+names. Topic names, unique IDs and state payloads stay the same.
+
 Verify the meaning of the contact before labeling a hazard sensor. PAI
 can also report a tampered zone as open. A class does not distinguish
 tamper from an actual alarm.

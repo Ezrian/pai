@@ -54,12 +54,52 @@ def test_only_selected_open_sensor_changes(monkeypatch, tmp_path, device_class):
     assert discover(monkeypatch, config) == before
 
 
-def test_multiple_groups_and_non_prt3(monkeypatch, tmp_path):
+def test_multiple_groups(tmp_path):
     groups = [{"zones": 12, "device_class": "door"}, {"zones": "40", "device_class": "window"}]
     assert load(tmp_path, groups).prt3_zone_classes == {12: "door", 40: "window"}
-    assert discover(monkeypatch, load(tmp_path, groups, "Serial")) == discover(
-        monkeypatch, load(tmp_path)
-    )
+
+
+@pytest.mark.parametrize("connection", ["Serial", "IP"])
+def test_other_connections_keep_original_discovery(monkeypatch, tmp_path, connection):
+    groups = [{"zones": 12, "device_class": "door"}]
+    actual = discover(monkeypatch, load(tmp_path, groups, connection))
+    assert actual == discover(monkeypatch, load(tmp_path, connection=connection))
+    for payload in actual.values():
+        assert payload["name"].startswith("Zone Label")
+        if payload["state_topic"].endswith("/open"):
+            assert payload["device_class"] == "motion"
+        else:
+            assert "device_class" not in payload
+
+
+def test_native_names_change_only_discovery_metadata(monkeypatch, tmp_path):
+    old = discover(monkeypatch, load(tmp_path, connection="Serial"))
+    new = discover(monkeypatch, load(tmp_path))
+    assert len(new) == 4
+    for payload in old.values():
+        del payload["name"]
+        if payload["state_topic"].endswith("/tamper"):
+            payload["device_class"] = "tamper"
+    assert new == old
+
+
+def test_explicit_name_prefix_is_respected(monkeypatch, tmp_path):
+    config = load(tmp_path)
+    monkeypatch.setattr(config, "MQTT_HOMEASSISTANT_ENTITY_PREFIX", "Custom ")
+    monkeypatch.setattr("paradox.interfaces.mqtt.entities.abstract_entity.cfg", config)
+    for payload in discover(monkeypatch, config).values():
+        assert payload["name"].startswith("Custom Zone Label")
+        if payload["state_topic"].endswith("/tamper"):
+            assert payload["device_class"] == "tamper"
+
+
+def test_other_zone_properties_keep_their_names(monkeypatch, tmp_path):
+    monkeypatch.setattr(binary_sensors, "cfg", load(tmp_path))
+    factory = MQTTAutodiscoveryEntityFactory("available", Device(DetectedPanel(None, "PRT3", "N/A", "test")))
+    sensor = factory.make_zone_status_binary_sensor({"id": 7, "key": "Entry"}, "low_battery_trouble")
+    payload = sensor.serialize()
+    assert payload["name"] == "Zone Entry Low Battery Trouble"
+    assert "device_class" not in payload
 
 
 @pytest.mark.parametrize("zones", ["", "0", "193", "8-4", "2,,3", "1-4,4", "a", True, None])
