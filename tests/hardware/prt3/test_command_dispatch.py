@@ -99,6 +99,50 @@ async def test_control_partition_panel_refuses(monkeypatch):
     paradox.request_status_refresh.assert_called_once()
 
 
+@pytest.mark.parametrize("reply,status", [
+    ("AD001&OK", "accepted"),
+    ("AD001&fail", "refused"),
+    ("!", "refused"),
+    ("", "unconfirmed"),
+])
+async def test_prt3_partition_reply_to_mqtt(monkeypatch, caplog, reply, status):
+    from paho.mqtt.client import MQTTMessage
+
+    from paradox.config import config as cfg
+    from paradox.hardware.prt3.panel import PRT3Panel
+    from paradox.hardware.prt3.parser import parse_line
+    from paradox.interfaces.mqtt.basic import BasicMQTTInterface
+
+    monkeypatch.setattr(cfg, "PRT3_USER_CODE", "753951")
+    monkeypatch.setattr(cfg, "PRT3_COMMAND_TIMEOUT_MS", 2123)
+    monkeypatch.setattr(cfg, "MQTT_PUBLISH_COMMAND_STATUS", True)
+    monkeypatch.setattr(cfg, "MQTT_BASE_TOPIC", "test")
+    alarm, _ = _make_paradox(monkeypatch)
+    alarm.panel = PRT3Panel(alarm)
+    partitions = alarm.storage.get_container("partition")
+    partitions[1] = {"id": 1, "key": "home", "label": "Home", "arm": True}
+    alarm.connection.wait_for_message = AsyncMock(return_value=parse_line(reply))
+    mqtt = BasicMQTTInterface.__new__(BasicMQTTInterface)
+    mqtt.alarm = alarm
+    mqtt.publish = MagicMock()
+    message = MQTTMessage(topic=b"test/control/partitions/home")
+    message.payload = b"disarm"
+    pending = []
+    monkeypatch.setattr("paradox.interfaces.mqtt.basic.call_soon_in_main_loop", pending.append)
+    with patch("paradox.paradox.ps.sendChange"):
+        mqtt._mqtt_handle_partition_control(None, None, message)
+        await pending.pop()
+    alarm.connection.write.assert_called_once_with(b"AD001753951\r")
+    alarm.request_status_refresh.assert_called_once()
+    assert f"Partition command {status}:" in mqtt.publish.call_args.args[1]
+    assert "753951" not in caplog.text + str(mqtt.publish.call_args_list)
+    assert partitions[1]["arm"] is (status != "accepted")
+    if status == "unconfirmed":
+        assert "2123 ms" in caplog.text
+        assert "refused" not in caplog.text
+        assert not alarm._partition_arm_freeze_until
+
+
 async def test_control_partition_not_implemented(monkeypatch):
     """NotImplementedError from panel is caught and returns False."""
     paradox, mock_panel = _make_paradox(monkeypatch)

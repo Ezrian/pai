@@ -118,6 +118,7 @@ PRT3_USER_CODE = '1234'
 
 PRT3_MAX_AREAS = 2    # Number of areas (partitions) to poll (1–8)
 PRT3_EXIT_DELAY = 120 # Match the panel's exit delay in seconds (0–999)
+PRT3_COMMAND_TIMEOUT_MS = 2000  # Arm/disarm reply timeout in milliseconds (1–30000)
 PRT3_MAX_ZONES = 32   # Highest zone number to poll
 PRT3_MAX_USERS = 32   # Number of users to load labels for
 
@@ -155,6 +156,19 @@ discovery configs for:
 - **button** entities — one per entry in `PRT3_UTILITY_KEYS`
 
 The alarm panel entity supports: `disarm`, `arm_away`, `arm_home`, `arm_night`.
+
+### Command confirmation
+
+`PRT3_COMMAND_TIMEOUT_MS` sets how long PAI waits for each arm or disarm
+reply (`AA`, `AQ`, `AD`). The default is 2000 milliseconds. A reply ends
+the wait immediately. This option leaves polling, other commands and the
+keypad exit delay unchanged.
+
+The log and optional MQTT command status distinguish `accepted` (`&OK`),
+`refused` (including `&fail` or a full module buffer) and `unconfirmed`
+(no matching reply in time). A command may take effect even when the reply
+is missing. PAI requests a status refresh and never resends the command.
+An acknowledgement alone does not mean the exit delay has ended.
 
 ### Arming states
 
