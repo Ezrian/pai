@@ -34,6 +34,7 @@ PRT3EventHandler to be registered — this is Phase 3 / runtime wiring work.
 
 import asyncio
 import logging
+import os
 from time import monotonic
 from typing import Optional
 
@@ -391,6 +392,14 @@ class PRT3Panel(Panel):
             len(labels.get("partition", {})),
             len(labels.get("user", {})),
         )
+        directory = os.environ.get("PAI_ZONE_DATA_DIR")
+        if directory and not hasattr(self.core, "prt3_zone_reviews"):
+            from .zones import synchronize
+
+            # Serial reconnections reload labels, but do not apply pending edits.
+            self.core.prt3_zone_reviews = await asyncio.to_thread(
+                synchronize, cfg, directory, self._zone_ids(), labels.setdefault("zone", {})
+            )
         return labels
 
     # ------------------------------------------------------------------

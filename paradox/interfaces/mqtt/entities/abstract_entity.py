@@ -24,7 +24,20 @@ class AbstractEntity:
         self.zone_id = None
 
     @property
+    def prt3_zone_number(self):
+        if (
+            self.pai_entity_type == "zone"
+            and cfg.CONNECTION_TYPE == "PRT3"
+            and type(self.zone_id) is int
+            and 1 <= self.zone_id <= 192
+        ):
+            return f"{self.zone_id:03d}"
+        return None
+
+    @property
     def entity_id(self):
+        if self.prt3_zone_number:
+            return f"prt3_zone_{self.prt3_zone_number}_{self.property}"
         return f"{self.pai_entity_type}_{self.key.lower()}_{self.property}"
 
     @property
@@ -53,9 +66,8 @@ class AbstractEntity:
         binary sensor and bypass switch lands on the panel device, which on a
         large system is a flat list of hundreds of entities.
 
-        ``unique_id`` is deliberately untouched, so on an existing install the
-        entities are re-parented in place: entity ids, customisations and
-        history are all preserved.
+        PRT3 has its own namespace so numeric labels from older releases
+        cannot bind the wrong device to a newly numbered zone.
         """
         if self.pai_entity_type != "zone":
             return self.device
@@ -67,14 +79,10 @@ class AbstractEntity:
             model="Zone",
             via_device=self.device.serialize()["identifiers"][0],
         )
-        # HA shows model_id in parentheses next to the model. Keep names
-        # and registry identifiers stable across discovery updates.
-        if (
-            cfg.CONNECTION_TYPE == "PRT3"
-            and type(self.zone_id) is int
-            and 1 <= self.zone_id <= 192
-        ):
-            device["model_id"] = f"{self.zone_id:03d}"
+        if number := self.prt3_zone_number:
+            device["model_id"] = number
+            device["identifiers"] = [f"Paradox_{self.device.serial_number}_prt3_zone_{number}"]
+            device["name"] = self.label or f"Zone {number} · Sans nom"
         return device
 
     def serialize(self):
@@ -100,7 +108,7 @@ class AbstractEntity:
     @property
     def state_topic(self):
         prefix = get_state_topic_prefix(self.pai_entity_type)
-        return f"{prefix}/{self.key}/{self.property}"
+        return f"{prefix}/{self.prt3_zone_number or self.key}/{self.property}"
 
 
 class AbstractControllableEntity(AbstractEntity):

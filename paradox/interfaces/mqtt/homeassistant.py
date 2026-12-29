@@ -75,6 +75,23 @@ class HomeAssistantMQTTInterface(AbstractMQTTInterface):
     def on_connect(self, client, userdata, connect_flags, reason_code, properties=None):
         # TODO: do not create connected_future, use some other
         set_future_result_threadsafe(self.connected_future, True)
+        if cfg.CONNECTION_TYPE == "PRT3":
+            self.subscribe_callback(
+                f"{cfg.MQTT_HOMEASSISTANT_DISCOVERY_PREFIX}/status", self._on_ha_status
+            )
+            self._publish_zone_reviews()
+
+    def _on_ha_status(self, client, userdata, message):
+        if message.payload == b"online":
+            self._publish_zone_reviews()
+
+    def _publish_zone_reviews(self):
+        snapshot = getattr(self.alarm, "prt3_zone_reviews", None)
+        if self.entity_factory.device is None or not isinstance(snapshot, dict):
+            return
+        sensor = self.entity_factory.make_prt3_zone_reviews()
+        self._publish_config(sensor)
+        self.publish(sensor.state_topic, json.dumps(snapshot), 1, cfg.MQTT_RETAIN)
 
     def _handle_labels_loaded(self, data):
         partitions = data.get("partition", {})
@@ -94,6 +111,7 @@ class HomeAssistantMQTTInterface(AbstractMQTTInterface):
         if cfg.CONNECTION_TYPE == "PRT3":
             for sensor in self.entity_factory.make_prt3_diagnostics():
                 self._publish_config(sensor)
+            self._publish_zone_reviews()
 
         if "partition" in status:
             self._publish_partition_configs(status["partition"])

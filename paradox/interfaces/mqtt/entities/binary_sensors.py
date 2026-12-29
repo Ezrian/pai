@@ -54,6 +54,34 @@ class ZoneStatusBinarySensor(AbstractStatusBinarySensor):
         return config
 
 
+class ZoneReviewSensor(AbstractEntity):
+    """One retained JSON snapshot for both the problem flag and its attributes."""
+
+    def __init__(self, device, availability_topic):
+        super().__init__(device, availability_topic)
+        self.hass_entity_type = "binary_sensor"
+        self.pai_entity_type = "diagnostic"
+        self.key = "prt3"
+        self.property = "zone_reviews"
+
+    @property
+    def entity_name(self):
+        return "Zones à vérifier"
+
+    @property
+    def state_topic(self):
+        return f"{cfg.MQTT_BASE_TOPIC}/diagnostics/prt3/zone_reviews"
+
+    def serialize(self):
+        return dict(
+            super().serialize(),
+            device_class="problem",
+            entity_category="diagnostic",
+            value_template="{{ 'ON' if value_json.active else 'OFF' }}",
+            json_attributes_topic=self.state_topic,
+        )
+
+
 class SystemBinarySensor(AbstractStatusBinarySensor):
     def __init__(self, key: str, property: str, device, availability_topic: str):
         super().__init__({"key": key}, property, device, availability_topic)

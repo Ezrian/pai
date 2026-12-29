@@ -8,6 +8,25 @@ PRT3_DEVICE_CLASSES = (
     "motion", "door", "window", "opening", "problem", "safety",
     "moisture", "smoke", "carbon_monoxide", "heat",
 )
+PRT3_REVIEW_PENDING = "À vérifier"
+PRT3_REVIEW_CONFIRMED = "Vérifiée"
+PRT3_ZONE_FIELD = re.compile(r"PRT3_ZONE_([0-9]{3})_(CLASS|REVIEW)")
+
+
+def prt3_zone_options(entries):
+    """Only numbered fields, never credentials or panel names."""
+    options = {}
+    for field, value in entries.items():
+        match = PRT3_ZONE_FIELD.fullmatch(field)
+        if not match:
+            continue
+        choices = (PRT3_REVIEW_PENDING, PRT3_REVIEW_CONFIRMED)
+        if match[2] == "CLASS":
+            choices = PRT3_DEVICE_CLASSES
+        if not 1 <= int(match[1]) <= 192 or value not in choices:
+            raise ValueError(f"Invalid zone setting {field}")
+        options[field] = value
+    return options
 
 
 def is_valid_prt3_code(code):
@@ -378,6 +397,7 @@ class Config:
     def __init__(self):
         self._reset_defaults()
         self.prt3_zone_classes = {}
+        self.prt3_zone_options = {}
 
     def load(self, alt_location=None):
         self.CONFIG_LOADED = False
@@ -471,6 +491,10 @@ class Config:
             raise ValueError("PRT3_PROMPT_FOR_CODE is incompatible with MQTT_CHALLENGE_SECRET")
 
         self.prt3_zone_classes = _prt3_zone_classes(entries.get("PRT3_ZONE_CLASSES", []))
+        self.prt3_zone_options = prt3_zone_options(entries)
+        for field, value in self.prt3_zone_options.items():
+            if field.endswith("_CLASS"):
+                self.prt3_zone_classes[int(field.split("_")[2])] = value
         self.CONFIG_LOADED = True
 
     def _update_from_environment(self, entries):
@@ -495,7 +519,7 @@ class Config:
         elif conf_extension in [".json"]:
             import json
 
-            with open(self.CONFIG_FILE_LOCATION) as f:
+            with open(self.CONFIG_FILE_LOCATION, encoding="utf-8") as f:
                 entries = json.load(f)
         elif conf_extension in [".yaml"]:
             import yaml
