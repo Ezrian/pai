@@ -183,6 +183,30 @@ limit read and write access to the command topics. Home Assistant MQTT debug
 logs, automation traces and broker monitoring can expose codes. Keep these
 diagnostics off when using real codes.
 
+### User names in the PRT3 log
+
+PAI uses the user labels read from the panel at startup. Set
+`PRT3_MAX_USERS` to cover the highest user slot you need. A missing, blank,
+numeric or non-printable label falls back to the slot number (e.g. `#003`).
+The name identifies the panel code holder. Anyone sharing that code will
+appear under the same name.
+
+The initial MQTT request and its acknowledgement do not identify the panel
+user. Look for the following entries in the INFO log. For example, a panel
+with user 003 named Camille may report
+
+```text
+PRT3 system event: G005N003A000 - code entered, user: Camille (#003)
+PRT3 system event: G010N003A001 - partition 1 armed, user: Camille (#003)
+PRT3 system event: G014N003A001 - partition 1 disarmed, user: Camille (#003)
+```
+
+`G005` only reports code entry. It can come from a physical keypad or
+occur without a final arm/disarm event, for example during an exit delay.
+Each action uses the user number in its own event. PAI does not add these
+names to MQTT command status or raw event messages. Remove personal names
+before sharing logs.
+
 ### Command confirmation
 
 `PRT3_COMMAND_TIMEOUT_MS` sets how long PAI waits for each arm or disarm

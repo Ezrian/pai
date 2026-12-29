@@ -265,6 +265,39 @@ EVENT_MAP: dict = {
 }
 
 
+# Only these entry/arm/disarm frames carry a user slot in N. In particular,
+# a keyswitch number or a status flag can have the same value as a user ID.
+_USER_ACTIONS = {
+    5: "code entered",
+    9: "armed",
+    10: "armed",
+    13: "disarmed",
+    14: "disarmed",
+    16: "disarmed after alarm",
+    17: "disarmed after alarm",
+}
+
+
+def format_event_log(message, label_provider):
+    """Resolve panel names for the local log only, leaving MQTT events intact."""
+    frame = f"G{message.group:03d}N{message.number:03d}A{message.area:03d}"
+    action = _USER_ACTIONS.get(message.group)
+    if action is None:
+        return frame
+
+    # G005 can be global and independent of a command. Never carry its
+    # identity forward to a later arm/disarm or infer one from timing.
+    if 1 <= message.area <= 8:
+        action = f"partition {message.area} {action}"
+    user = "unknown"
+    if 1 <= message.number <= 999:
+        user = f"#{message.number:03d}"
+        label = (label_provider("user", message.number) or "").strip()
+        if label and label.isprintable() and not label.isdecimal():
+            user = f"{label} ({user})"
+    return f"{frame} - {action}, user: {user}"
+
+
 def event_descriptor(message):
     """Resolve the same property changes for dispatch and in-flight polls."""
     descriptor = EVENT_MAP.get(message.group)
