@@ -70,6 +70,9 @@ async def _run(alarm: Paradox):
     )
     logger.info("=" * 56)
 
+    stopping = False
+    shutdown_task = None
+
     async def exit_handler(signame=None):
         nonlocal alarm, interface_manager
 
@@ -86,11 +89,18 @@ async def _run(alarm: Paradox):
 
         logger.info("Good bye!")
 
+    def request_exit(signame):
+        nonlocal stopping, shutdown_task
+        if shutdown_task is None:
+            stopping = True
+            shutdown_task = asyncio.create_task(exit_handler(signame))
+        return shutdown_task
+
     loop = asyncio.get_running_loop()
     for signame in ("SIGINT", "SIGTERM"):
         sig = getattr(signal, signame)
         loop.add_signal_handler(
-            sig, lambda s=signame: asyncio.ensure_future(exit_handler(s))
+            sig, lambda s=signame: request_exit(s)
         )
 
     retry = 1
@@ -113,31 +123,35 @@ async def _run(alarm: Paradox):
             # Never reached a healthy session, so there is no uptime to report
             # and nothing to "recover" from on the next successful attempt.
             return
-        logger.warning(
+        log_end = logger.info if stopping else logger.warning
+        log_end(
             "Panel connection ended after %s up",
             format_duration(time.monotonic() - connected_since),
         )
         connected_since = None
         disconnected_at = time.monotonic()
 
-    while alarm is not None:
+    while alarm is not None and not stopping:
         logger.info("Starting...")
         retry_time_wait = 2 ^ retry
         retry_time_wait = 30 if retry_time_wait > 30 else retry_time_wait
 
         try:
-            if await alarm.full_connect():
+            if await alarm.full_connect() and not stopping:
                 retry = 1
                 mark_connected()
                 await alarm.loop()
-            else:
+            elif not stopping:
                 logger.error("Unable to connect to alarm via %s", describe_connection())
             mark_disconnected()
 
-            if alarm:
+            if alarm and not stopping:
                 await asyncio.sleep(retry_time_wait)
         except ConnectionError as e:  # Connection to IP Module or MQTT lost
             mark_disconnected()
+            if stopping:
+                # An in-flight poll may notice the port closed by exit_handler.
+                break
             logger.error(
                 "Connection to panel lost via %s: %s. Restarting",
                 describe_connection(),
@@ -153,6 +167,7 @@ async def _run(alarm: Paradox):
             logger.exception("PAI Critical exception. Stopping PAI")
             break
         except (KeyboardInterrupt, SystemExit):
+            stopping = True
             mark_disconnected()
             break  # break exits the retry loop
         except Exception:
@@ -162,7 +177,9 @@ async def _run(alarm: Paradox):
 
         retry += 1
 
-    if alarm:
+    if shutdown_task is not None:
+        await shutdown_task
+    elif alarm:
         await exit_handler()
 
 

@@ -62,13 +62,24 @@ During polling, `RA` and `RZ` get one additional attempt after a timeout
 or a full buffer. A definitive negative reply ends the request. Control
 commands are sent once. Invalid replies never supply an assumed state.
 
-Home Assistant MQTT discovery adds six read-only sensors to the PRT3 device.
-Each completed poll sends one JSON message to
-`<MQTT_BASE_TOPIC>/diagnostics/prt3`. Connection uptime and the last poll
-duration use seconds. The timestamp marks the most recent valid message
-excluding negative replies and buffer-full signals. Counters track successful
-reconnections, status reads exhausted after both attempts, and invalid frames
-since PAI started. The initial connection does not count as a reconnection.
+Home Assistant groups PAI Status and seven read-only link sensors under
+Diagnostics on the PRT3 device. The Enhanced build reports the bridge version
+in the software field when the panel firmware is unknown.
+
+Each poll sends one JSON message to `<MQTT_BASE_TOPIC>/diagnostics/prt3`.
+Connection uptime retains its discovery ID and now displays the UTC start time
+of the current connection (`connected_since`). Update Home Assistant automations
+that previously compared its numeric value. Raw MQTT consumers can still use
+`uptime` in seconds. The last poll duration also uses seconds. Last communication
+tracks the most recent valid message excluding refusals and buffer-full signals.
+
+Counters reset at process startup and track successful reconnections after
+the first connection, invalid frames, exhausted status reads and recovered
+status reads. Only a successful second RA/RZ response counts as a recovery.
+A negative echo ends the request without incrementing either read counter.
+
+The Enhanced app accepts `DEBUG`, `INFO` (default), `WARNING` or `ERROR` for
+`LOGGING_LEVEL_CONSOLE`. Numeric levels remain supported by PAI.
 
 ## Hardware setup
 
