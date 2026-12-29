@@ -312,6 +312,7 @@ async def test_event_immediately_after_reply(panel, caplog):
 
 @pytest.mark.parametrize("snapshot,event", [
     (b"RA001DOOOOOO", b"G064N000A001"),
+    (b"RA001SOOOOOO", b"G065N001A001"),
     (b"RA001SOOOOOO", b"G014N001A001"),
 ])
 async def test_mid_poll_event_supersedes_old_mode(panel, monkeypatch, snapshot, event):
@@ -332,7 +333,8 @@ async def test_mid_poll_event_supersedes_old_mode(panel, monkeypatch, snapshot, 
     status = await panel.request_status(0)
     assert status["partition_arm"] == {2: True}
     assert status["partition_arm_stay"] == {2: True}
-    assert status["partition_exit_delay"] == {2: False}
+    assert "partition_exit_delay" not in status
+    assert status["partition__poll_started"][1] == status["partition__poll_started"][2]
     assert status["partition_ready_status"] == {1: True, 2: True}
     assert status["zone_open"] == {1: False}
 

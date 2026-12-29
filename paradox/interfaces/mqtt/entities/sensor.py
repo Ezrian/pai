@@ -97,6 +97,7 @@ class ZoneNumericSensor(AbstractEntity):
         self.key = sanitize_key(entity["key"])
 
         self.pai_entity_type = "zone"
+        self.zone_id = entity.get("id")
         self.hass_entity_type = "sensor"
 
 

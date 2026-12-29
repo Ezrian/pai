@@ -170,8 +170,10 @@ class PRT3Panel(Panel):
                     if msg.area in (area, 0, 255):
                         change = descriptor["change"]
                         stale.update(change)
-                        if "arm" in change:
-                            stale.update(("arm_stay", "arm_force", "arm_away"))
+                        # A mode or delay event can follow an older RA while
+                        # we are still reading zones. Drop that entire mode.
+                        if "arm" in change or "arm_stay" in change or change.get("exit_delay"):
+                            stale.update(("arm", "arm_stay", "arm_force", "arm_away"))
         return msg
 
     # ------------------------------------------------------------------
@@ -463,6 +465,10 @@ class PRT3Panel(Panel):
         area_msgs = await self._poll_area_statuses()
         zone_msgs = await self._poll_zone_statuses()
         status = adapter.build_flat_status(area_msgs, zone_msgs)
+        if area_msgs:
+            # A slow zone scan must not turn a pre-deadline RA into a
+            # post-deadline confirmation. Private fields never reach MQTT.
+            status["partition__poll_started"] = {msg.area: started for msg in area_msgs}
         for area, stale in self._superseded.items():
             for prop in stale:
                 status.get(f"partition_{prop}", {}).pop(area, None)

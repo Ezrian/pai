@@ -28,6 +28,7 @@ def load(tmp_path, groups=None, connection="PRT3"):
 
 def discover(monkeypatch, config):
     monkeypatch.setattr(binary_sensors, "cfg", config)
+    monkeypatch.setattr("paradox.interfaces.mqtt.entities.abstract_entity.cfg", config)
     interface = HomeAssistantMQTTInterface.__new__(HomeAssistantMQTTInterface)
     panel = DetectedPanel(None, "PRT3", "N/A", "test")
     interface.entity_factory = MQTTAutodiscoveryEntityFactory("test/available", Device(panel))
@@ -65,6 +66,7 @@ def test_other_connections_keep_original_discovery(monkeypatch, tmp_path, connec
     actual = discover(monkeypatch, load(tmp_path, groups, connection))
     assert actual == discover(monkeypatch, load(tmp_path, connection=connection))
     for payload in actual.values():
+        assert "model_id" not in payload["device"]
         assert payload["name"].startswith("Zone Label")
         if payload["state_topic"].endswith("/open"):
             assert payload["device_class"] == "motion"
@@ -78,15 +80,47 @@ def test_native_names_change_only_discovery_metadata(monkeypatch, tmp_path):
     assert len(new) == 4
     for payload in old.values():
         del payload["name"]
+        payload["device"]["model_id"] = "012" if "/Label12/" in payload["state_topic"] else "040"
         if payload["state_topic"].endswith("/tamper"):
             payload["device_class"] = "tamper"
     assert new == old
 
 
+@pytest.mark.parametrize("number,expected", [(1, "001"), (17, "017"), (192, "192")])
+def test_zone_number_only_changes_device_model_id(monkeypatch, tmp_path, number, expected):
+    config = load(tmp_path)
+    monkeypatch.setattr("paradox.interfaces.mqtt.entities.abstract_entity.cfg", config)
+    monkeypatch.setattr(binary_sensors, "cfg", config)
+    factory = MQTTAutodiscoveryEntityFactory("available", Device(DetectedPanel(None, "PRT3", "N/A", "test")))
+    zone = {"id": number, "key": "Patio", "label": "Porte patio"}
+    for entity in (
+        factory.make_zone_status_binary_sensor(zone, "open"),
+        factory.make_zone_status_binary_sensor(zone, "tamper"),
+        factory.make_zone_status_numeric_sensor(zone, "signal_strength"),
+        factory.make_zone_bypass_switch(zone),
+    ):
+        assert entity.serialize()["device"] == {
+            "identifiers": ["Paradox_test_zone_Patio"],
+            "name": "Porte patio",
+            "model": "Zone",
+            "model_id": expected,
+            "manufacturer": "Paradox",
+            "via_device": "Paradox_test",
+        }
+    assert "model_id" not in factory.device.serialize()
+
+
+@pytest.mark.parametrize("number", [None, 0, True, 193, "17"])
+def test_no_invented_zone_number(monkeypatch, tmp_path, number):
+    monkeypatch.setattr("paradox.interfaces.mqtt.entities.abstract_entity.cfg", load(tmp_path))
+    factory = MQTTAutodiscoveryEntityFactory("available", Device(DetectedPanel(None, "PRT3", "N/A", "test")))
+    sensor = factory.make_zone_status_binary_sensor({"id": number, "key": "Entry"}, "open")
+    assert "model_id" not in sensor.serialize()["device"]
+
+
 def test_explicit_name_prefix_is_respected(monkeypatch, tmp_path):
     config = load(tmp_path)
     monkeypatch.setattr(config, "MQTT_HOMEASSISTANT_ENTITY_PREFIX", "Custom ")
-    monkeypatch.setattr("paradox.interfaces.mqtt.entities.abstract_entity.cfg", config)
     for payload in discover(monkeypatch, config).values():
         assert payload["name"].startswith("Custom Zone Label")
         if payload["state_topic"].endswith("/tamper"):

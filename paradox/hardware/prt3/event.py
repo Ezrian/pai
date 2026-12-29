@@ -27,7 +27,7 @@ import logging
 import time
 
 from paradox.event import Event, EventLevel
-from paradox.hardware.prt3.adapter import arm_flags
+from paradox.hardware.prt3.adapter import arm_flags, mode_flags
 from paradox.hardware.prt3.parser import (
     ARM_AWAY,
     ARM_DISARMED,
@@ -236,7 +236,7 @@ EVENT_MAP: dict = {
          "tags": ["status"],
          "message": "Partition {label} Status-1 event (N{number})",
          "number_overrides": {
-             number: {"change": {**arm_flags(mode), "exit_delay": False}}
+             number: {"change": mode_flags(mode)}
              for number, mode in enumerate((ARM_AWAY, ARM_FORCE, ARM_STAY, ARM_INSTANT))
          }},
     # G065: Status 2 — N001=exit_delay, N002=entry_delay, N003=trouble, N004=alarm_in_memory
@@ -247,7 +247,6 @@ EVENT_MAP: dict = {
          "message": "Partition {label} Status-2 event (N{number})",
          "number_overrides": {
              # N=000 = Ready (no zones open) — informational; does NOT mean "exit delay cleared".
-             # A later arm/disarm event or an armed RA reply ends the exit delay.
              # N=001: exit delay started → show HA "arming" state
              1: {"subtype": "exit_delay",  "level": EventLevel.INFO,
                  "change": {"exit_delay": True, "entry_delay": False},

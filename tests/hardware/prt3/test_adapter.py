@@ -186,10 +186,10 @@ class TestPartitionStatusFromArea:
         r = partition_status_from_area(_area(area=5))
         assert "area" not in r
 
-    def test_armed_poll_preserves_entry_delay(self):
+    def test_armed_poll_has_no_countdown_bits(self):
         r = partition_status_from_area(_area(arm_state=ARM_AWAY))
         assert "entry_delay" not in r
-        assert r["exit_delay"] is False
+        assert "exit_delay" not in r
 
 
 # ---------------------------------------------------------------------------

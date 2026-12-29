@@ -27,6 +27,7 @@ class ZoneBypassSwitch(Switch):
         self.property = "bypassed"
 
         self.pai_entity_type = "zone"
+        self.zone_id = zone.get("id")
 
     def serialize(self):
         config = super().serialize()
