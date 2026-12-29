@@ -37,6 +37,7 @@ def _make_paradox(monkeypatch, connection_type="PRT3"):
     paradox._run_state = RunState.CONNECTED
     paradox.work_loop = None
     paradox._partition_arm_freeze_until = {}
+    paradox._prt3_exit_until = {}
 
     from paradox.data.memory_storage import MemoryStorage
 

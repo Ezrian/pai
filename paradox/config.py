@@ -78,6 +78,9 @@ class Config:
             [9600, 19200, 57600],
         ),  # Match the baud rate configured on the PRT3
         "PRT3_MAX_AREAS": (8, int, (1, 8)),  # Number of areas on the panel
+        # After G065N001, allow RA to confirm arming after this many seconds
+        # if the module never sends a separate arming event.
+        "PRT3_EXIT_DELAY": (120, int, (0, 999)),
         "PRT3_ZONE_CLASSES": [],  # Optional HA discovery overrides for zone open sensors
         "PRT3_MAX_ZONES": (
             96,
@@ -438,6 +441,9 @@ class Config:
                         )
                         sys.stderr.write(err + "\n")
                         raise (Exception(err))
+
+        if not isinstance(self.PRT3_EXIT_DELAY, int):
+            raise ValueError("PRT3_EXIT_DELAY must be a whole number of seconds")
 
         user_code = getattr(self, "PRT3_USER_CODE", "")
         if user_code and not re.fullmatch(r"\d{1,6}", user_code):

@@ -47,6 +47,11 @@ device name, so the contact and tamper names no longer repeat it.
 An explicit `MQTT_HOMEASSISTANT_ENTITY_PREFIX` preserves custom prefixed
 names. Topic names, unique IDs and state payloads stay the same.
 
+PRT3 zone devices publish the panel zone number in the discovery field
+`device.model_id`. Home Assistant shows it beside the model, for example
+`Zone (017)`. Every entity on that device uses the same number, even when
+the polling filter skips other zones. The model stays `Zone`.
+
 Verify the meaning of the contact before labeling a hazard sensor. PAI
 can also report a tampered zone as open. A class does not distinguish
 tamper from an actual alarm.
@@ -112,6 +117,7 @@ PRT3_SERIAL_BAUD = 9600             # Use 9600, 19200 or 57600 to match the modu
 PRT3_USER_CODE = '1234'
 
 PRT3_MAX_AREAS = 2    # Number of areas (partitions) to poll (1–8)
+PRT3_EXIT_DELAY = 120 # Match the panel's exit delay in seconds (0–999)
 PRT3_MAX_ZONES = 32   # Highest zone number to poll
 PRT3_MAX_USERS = 32   # Number of users to load labels for
 
@@ -160,6 +166,16 @@ The alarm panel entity supports: `disarm`, `arm_away`, `arm_home`, `arm_night`.
 | `armed_home` | Armed stay/instant |
 | `pending` | Entry delay in progress |
 | `triggered` | Alarm active |
+
+Set `PRT3_EXIT_DELAY` to the keypad countdown in seconds (default 120).
+The [PRT3 guide](https://paradox.ee/wp-content/uploads/2024/02/ASCII.pdf#page=21)
+lists `G065N001` for exit delay. The module supplies no remaining time.
+A mode announcement such as `G064N002` can precede it. During exit, Home
+Assistant stays in `arming` even when an area reply already says stay or away.
+An arm or disarm event ends the wait. If the event is missing, PAI checks
+the panel after the configured duration. Setting 0 allows the first poll
+to decide. This setting applies to all areas and leaves the keypad unchanged.
+If PAI starts mid-countdown, a mode reply alone cannot recover the delay.
 
 The PRT3 announces entry with `G065N002`. While waiting for a code, an
 armed status reply keeps the partition in `pending`. A disarm event or a

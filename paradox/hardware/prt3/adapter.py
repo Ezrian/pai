@@ -76,10 +76,15 @@ _ARM_STATE_FLAGS: Dict[str, Tuple[bool, bool, bool, bool]] = {
 }
 
 
+def mode_flags(arm_state: str) -> dict:
+    """G064 can announce the selected mode before the exit countdown starts."""
+    _, stay, away, force = _ARM_STATE_FLAGS[arm_state]
+    return {"arm_stay": stay, "arm_away": away, "arm_force": force}
+
+
 def arm_flags(arm_state: str) -> dict:
-    """Replace all mode bits together when the module identifies a mode."""
-    arm, stay, away, force = _ARM_STATE_FLAGS[arm_state]
-    return {"arm": arm, "arm_stay": stay, "arm_away": away, "arm_force": force}
+    """Replace the arm bit and all mode bits together for an area snapshot."""
+    return {"arm": _ARM_STATE_FLAGS[arm_state][0], **mode_flags(arm_state)}
 
 
 def partition_status_from_area(msg: PRT3AreaStatus) -> dict:
@@ -97,9 +102,9 @@ def partition_status_from_area(msg: PRT3AreaStatus) -> dict:
         "strobe_alarm":     msg.strobe,
         "alarms_in_memory": msg.zone_in_memory,
     }
-    # A disarmed snapshot is normal during countdown. Only a confirmed
-    # armed mode or an active alarm supersedes the pending exit delay.
-    if status["arm"] or msg.alarm:
+    # RA carries no exit-delay bit. Even S/A/F/I can be reported during
+    # countdown. Only an alarm ends it unconditionally in a snapshot.
+    if msg.alarm:
         status["exit_delay"] = False
     # RA has no countdown bits. An armed snapshot is normal during entry,
     # but disarm or an active alarm ends it even if we missed the event.

@@ -21,6 +21,7 @@ class AbstractEntity:
         self.key: str = None
         self.property: str = None
         self.label: str = None
+        self.zone_id = None
 
     @property
     def entity_id(self):
@@ -59,13 +60,22 @@ class AbstractEntity:
         if self.pai_entity_type != "zone":
             return self.device
 
-        return dict(
+        device = dict(
             identifiers=[f"Paradox_{self.device.serial_number}_zone_{self.key}"],
             name=self.label or to_label(self.key),
             manufacturer="Paradox",
             model="Zone",
             via_device=self.device.serialize()["identifiers"][0],
         )
+        # HA shows model_id in parentheses next to the model. Keep names
+        # and registry identifiers stable across discovery updates.
+        if (
+            cfg.CONNECTION_TYPE == "PRT3"
+            and type(self.zone_id) is int
+            and 1 <= self.zone_id <= 192
+        ):
+            device["model_id"] = f"{self.zone_id:03d}"
+        return device
 
     def serialize(self):
         prefix = cfg.MQTT_HOMEASSISTANT_ENTITY_PREFIX.format_map(

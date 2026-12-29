@@ -25,12 +25,15 @@ def replay(monkeypatch, mocker):
     partitions = alarm.storage.get_container("partition")
     partitions[1] = {"id": 1, "key": "home", "label": "Home"}
 
-    def feed(*lines):
+    def feed(*lines, poll_started=None):
         for line in lines:
             msg = parse_line(line)
             assert msg is not None
             if line.startswith("RA"):
-                alarm._on_status_update(convert_raw_status(build_flat_status([msg], [])))
+                status = build_flat_status([msg], [])
+                if poll_started is not None:
+                    status["partition__poll_started"] = {msg.area: poll_started}
+                alarm._on_status_update(convert_raw_status(status))
             else:
                 alarm.handle_prt3_event_message(msg)
         return [
@@ -39,6 +42,31 @@ def replay(monkeypatch, mocker):
         ]
 
     return feed, partitions
+
+
+def test_stay_mode_precedes_exit_then_repeated_polls(replay, monkeypatch):
+    """EVOHD sends the mode just before the countdown, then RA already says S."""
+    feed, partitions = replay
+    now = 1000.0
+    monkeypatch.setattr(core.time, "monotonic", lambda: now)
+    feed("RA001DOOOOOO", "G064N002A001", "G065N000A015", "G065N001A001")
+    for elapsed in range(10, 120, 10):
+        now = 1000.0 + elapsed
+        states = feed("RA001SOOOOOO")
+        assert states == ["disarmed", "arming"]
+        assert partitions[1]["target_state"] == "armed_home"
+    now = 1120.0
+    assert feed("G010N001A001", "RA001SOOOOOO") == ["disarmed", "arming", "armed_home"]
+
+
+def test_cancel_stay_at_keypad_without_disarm_event(replay):
+    feed, partitions = replay
+    assert feed(
+        "RA001DOOOOOO", "G064N002A001", "G065N001A001", "RA001SOOOOOO",
+        "G005N001A000", "G065N000A015", "RA001DOOOOOO",
+    ) == ["disarmed", "arming", "disarmed"]
+    assert partitions[1]["exit_delay"] is False
+    assert partitions[1]["arm_stay"] is False
 
 
 def test_alarm_during_exit_and_memory_afterwards(replay):
@@ -60,20 +88,81 @@ def test_alarm_flag_while_armed_away(replay):
     ]
 
 
-def test_keypad_away_without_user_event(replay):
+def test_keypad_away_without_user_event(replay, monkeypatch):
     feed, _ = replay
+    now = 0
+    monkeypatch.setattr(core.time, "monotonic", lambda: now)
     assert feed("RA001DOOOOOO", "G065N001A001", "G065N000A001", "RA001DOOOOOO") == [
         "disarmed", "arming"
     ]
+    now = core.cfg.PRT3_EXIT_DELAY
     assert feed("G064N000A001", "RA001AOOOOOO") == ["disarmed", "arming", "armed_away"]
 
 
 @pytest.mark.parametrize("mode,state", [
     ("A", "armed_away"), ("F", "armed_away"), ("S", "armed_home"), ("I", "armed_home")
 ])
-def test_armed_poll_recovers_missing_events(replay, mode, state):
+def test_armed_poll_recovers_missing_events(replay, monkeypatch, mode, state):
     feed, _ = replay
-    assert feed("G065N001A001", f"RA001{mode}OOOOOO") == ["arming", state]
+    monkeypatch.setattr(core.cfg, "PRT3_EXIT_DELAY", 45)
+    now = 0
+    monkeypatch.setattr(core.time, "monotonic", lambda: now)
+    reply = f"RA001{mode}OOOOOO"
+    assert feed("G065N001A001", reply) == ["arming"]
+    now = 44
+    assert feed("G065N001A001", reply) == ["arming"]  # duplicate does not extend
+    now = 46
+    assert feed(reply, poll_started=44) == ["arming"]  # stale after a slow zone scan
+    assert feed("G065N000A001") == ["arming"]  # time alone cannot arm
+    assert feed(reply, poll_started=45) == ["arming", state]
+
+
+def test_zero_allows_first_poll_after_exit(replay, monkeypatch):
+    feed, _ = replay
+    monkeypatch.setattr(core.cfg, "PRT3_EXIT_DELAY", 0)
+    assert feed("G064N002A001", "G065N001A001", "RA001SOOOOOO") == ["arming", "armed_home"]
+
+
+def test_ambiguous_disarmed_poll_and_missing_event(replay, monkeypatch):
+    feed, partitions = replay
+    now = 0
+    monkeypatch.setattr(core.time, "monotonic", lambda: now)
+    assert feed("RA001DOOOOOO", "G064N002A001", "G065N001A001", "RA001DOOOOOO") == [
+        "disarmed", "arming"
+    ]
+    assert partitions[1]["target_state"] == "armed_home"
+    now = core.cfg.PRT3_EXIT_DELAY
+    assert feed("RA001DOOOOOO") == ["disarmed", "arming", "disarmed"]
+    assert partitions[1]["arm_stay"] is False
+
+
+def test_partitions_have_independent_exit_delays(replay, monkeypatch):
+    feed, partitions = replay
+    partitions[2] = {"id": 2, "key": "other", "label": "Other"}
+    now = 0
+    monkeypatch.setattr(core.time, "monotonic", lambda: now)
+    feed("G065N001A001")
+    now = 30
+    feed("G065N001A002")
+    now = core.cfg.PRT3_EXIT_DELAY
+    feed("RA001SOOOOOO", "RA002AOOOOOO")
+    assert partitions[1]["current_state"] == "armed_home"
+    assert partitions[2]["current_state"] == "arming"
+    now += 30
+    feed("RA002AOOOOOO")
+    assert partitions[2]["current_state"] == "armed_away"
+
+
+def test_next_poll_uses_upcoming_deadline_only(monkeypatch):
+    monkeypatch.setattr(core.ps, "subscribe", lambda *args: None)
+    alarm = core.Paradox()
+    monkeypatch.setattr(core.cfg, "KEEP_ALIVE_INTERVAL", 10)
+    monkeypatch.setattr(core.time, "monotonic", lambda: 101)
+    alarm._prt3_exit_until = {1: 108, 2: 105, 3: 100}
+    assert alarm._next_poll_wait(100) == 4
+    monkeypatch.setattr(core.time, "monotonic", lambda: 110)
+    assert alarm._next_poll_wait(104) == 0
+    assert alarm._next_poll_wait(109) == 9
 
 
 @pytest.mark.parametrize("number,state,force", [
@@ -121,8 +210,9 @@ def test_alarm_ends_entry_delay_and_cannot_be_masked(replay):
 def test_new_countdown_replaces_previous_delay(replay):
     feed, _ = replay
     assert feed("G065N001A001", "G065N002A001", "G065N001A001", "G064N002A001") == [
-        "arming", "pending", "arming", "armed_home"
+        "arming", "pending", "arming"
     ]
+    assert feed("G010N001A001")[-1] == "armed_home"
 
 
 def test_late_to_close_is_informational_even_during_exit(replay):
@@ -142,6 +232,8 @@ def test_status_does_not_change_another_partition(replay):
     feed, partitions = replay
     partitions[2] = {"id": 2, "key": "other", "label": "Other"}
     feed("RA001DOOOOOO", "RA002SOOOOOO", "G064N000A001")
+    assert partitions[1]["current_state"] == "disarmed"
+    feed("RA001AOOOOOO")
     assert partitions[1]["current_state"] == "armed_away"
     assert partitions[2]["current_state"] == "armed_home"
 
@@ -166,8 +258,10 @@ def test_disarm_after_alarm(replay, group):
 
 @pytest.mark.parametrize("area", ["000", "255"])
 def test_status_for_single_partition(replay, area):
-    feed, _ = replay
-    assert feed("G065N001A001", f"G064N000A{area}") == ["arming", "armed_away"]
+    feed, partitions = replay
+    assert feed(f"G065N001A{area}", f"G064N000A{area}") == ["arming"]
+    assert partitions[1]["target_state"] == "armed_away"
+    assert feed("G010N001A001") == ["arming", "armed_away"]
 
 
 @pytest.mark.parametrize("event", ["G064N000A255", "G065N001A255", "G065N002A255"])

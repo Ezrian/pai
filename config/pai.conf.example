@@ -41,6 +41,7 @@ import logging
 #                                     # One-Touch Arming enabled on the panel).
 #                                     # Disarm always requires a user code.
 # PRT3_MAX_AREAS = 2                  # Number of areas (partitions) to poll (1-8)
+# PRT3_EXIT_DELAY = 120               # Panel exit delay in seconds for RA fallback
 # PRT3_MAX_ZONES = 96                 # Number of zones to poll (1-96)
 # PRT3_MAX_USERS = 999                # Number of users to load labels for
 # PRT3_COMM_TIMEOUT = 10              # Seconds to wait for COMM&ok on connect

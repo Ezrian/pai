@@ -57,6 +57,8 @@ class Paradox:
         # Set after a disarm command is accepted so a stale RA reply doesn't
         # briefly re-assert arm=True before the panel internally settles.
         self._partition_arm_freeze_until: dict = {}
+        # Per area, earliest poll that can replace a missing final arm event.
+        self._prt3_exit_until: dict = {}
 
         ps.subscribe(self._on_labels_load, "labels_loaded")
         ps.subscribe(self._on_definitions_load, "definitions_loaded")
@@ -419,7 +421,7 @@ class Paradox:
         replies_missing = 0
 
         while self.run_state not in (RunState.STOP, RunState.ERROR):
-            tstart = time.time()
+            tstart = time.monotonic()
             if self.run_state == RunState.RUN:
                 try:
                     await self.busy.acquire()
@@ -446,9 +448,7 @@ class Paradox:
                 if replies_missing > 0:
                     logger.debug(f"Loop: Replies missing: {replies_missing}")
 
-            # cfg.Listen for events
-
-            max_wait_time = max((tstart + cfg.KEEP_ALIVE_INTERVAL) - time.time(), 0)
+            max_wait_time = self._next_poll_wait(tstart)
             try:
                 await asyncio.wait_for(self.loop_wait_event.wait(), max_wait_time)
             except asyncio.TimeoutError:
@@ -456,6 +456,14 @@ class Paradox:
                 pass
             finally:
                 self.loop_wait_event.clear()
+
+    def _next_poll_wait(self, started):
+        """Poll at the next exit deadline without retrying expired ones in a loop."""
+        next_poll = started + cfg.KEEP_ALIVE_INTERVAL
+        for deadline in self._prt3_exit_until.values():
+            if started < deadline < next_poll:
+                next_poll = deadline
+        return max(next_poll - time.monotonic(), 0)
 
     @staticmethod
     def _process_status(raw_status: Container) -> None:
@@ -1003,6 +1011,10 @@ class Paradox:
                     element_item_status = self._filter_arm_freeze(
                         element_type, element_item_key, element_item_status, now
                     )
+                    if cfg.CONNECTION_TYPE == "PRT3" and element_type == "partition":
+                        element_item_status = self._resolve_prt3_exit(
+                            element_item_key, element_item_status, now
+                        )
                     self.storage.update_container_object(
                         element_type, element_item_key, element_item_status
                     )
@@ -1020,6 +1032,24 @@ class Paradox:
             asyncio.create_task(self.sync_time())
 
     _ARM_FREEZE_KEYS = frozenset({"arm", "arm_stay", "arm_away", "arm_force", "exit_delay"})
+
+    def _resolve_prt3_exit(self, pid, status, now):
+        """Reconcile a fresh RA with an exit countdown reported by G065N001."""
+        if "arm" not in status or status.get("audible_alarm"):
+            return status
+        previous = self.storage.get_container_object("partition", pid)
+        if not previous or pid not in self._prt3_exit_until:
+            return status
+
+        # An armed RA followed by D is a cancellation even if the keypad
+        # never sent a disarm event. D alone can also occur during exit.
+        cancelled = previous.get("arm") and not status["arm"]
+        if cancelled or status.get("_poll_started", now) >= self._prt3_exit_until[pid]:
+            return {**status, "exit_delay": False}
+        if not status["arm"]:
+            # Keep the mode announced by G064 for the final arm event.
+            return {k: v for k, v in status.items() if k not in self._ARM_FREEZE_KEYS}
+        return status
 
     def _filter_arm_freeze(self, element_type, element_key, status, now):
         """Drop arm-related keys from a partition status dict within the post-disarm freeze window."""
@@ -1071,7 +1101,7 @@ class Paradox:
         current_state is fully HomeAssistant compatible. Check HASS manual before making any changes.
         """
         is_prt3 = cfg.CONNECTION_TYPE == "PRT3"
-        for _, properties in self.storage.get_container("partition").items():
+        for pid, properties in self.storage.get_container("partition").items():
             # Definitions are loaded for every partition slot the panel has,
             # labels only for the ones actually in use, so unlabelled slots sit
             # in the container without a "key". They cannot be addressed or
@@ -1079,6 +1109,14 @@ class Paradox:
             if not isinstance(properties, dict) or "key" not in properties:
                 continue
 
+            if is_prt3:
+                if not properties.get("exit_delay"):
+                    self._prt3_exit_until.pop(pid, None)
+                elif pid not in self._prt3_exit_until:
+                    self._prt3_exit_until[pid] = time.monotonic() + cfg.PRT3_EXIT_DELAY
+                    # Sample the mode early so a later return to D can
+                    # identify a keypad cancellation without a G014 event.
+                    self.request_status_refresh()
             change = {}
             if any(
                 [
@@ -1089,7 +1127,10 @@ class Paradox:
                 ]
             ):
                 change["current_state"] = "triggered"
-            elif properties.get("arm"):
+            elif properties.get("arm") or (
+                is_prt3 and properties.get("exit_delay")
+                and (properties.get("arm_stay") or properties.get("arm_away"))
+            ):
                 if properties.get("arm_stay"):
                     change["current_state"] = "armed_home"
                 elif properties.get("arm_sleep") or properties.get("arm_no_entry"):
@@ -1100,6 +1141,12 @@ class Paradox:
                     change["current_state"] = "armed_away"
 
                 change["target_state"] = change["current_state"]
+            elif is_prt3 and "arm" not in properties and not (
+                properties.get("exit_delay") or properties.get("entry_delay")
+            ):
+                # A mode announcement before the first RA tells us neither
+                # that the area is armed nor that it is disarmed.
+                continue
             else:
                 change["target_state"] = change["current_state"] = "disarmed"
 

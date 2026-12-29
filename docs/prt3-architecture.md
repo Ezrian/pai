@@ -163,7 +163,7 @@ ASCII Programming Guide §"System Event Group Codes" (page 18):
 | 012 other | Special arming (auto, one-touch, …) | Set `arm=True` and clear both delays |
 | 013–015, 020 | Disarm by master, user, keyswitch or special disarm | Clear mode and both delays |
 | 016–018 | Disarm after alarm (master, user, keyswitch) | Clear mode, delays and area alarm |
-| 064 N=000–003 | Armed, force, stay, instant respectively | Replace mode flags and clear exit delay |
+| 064 N=000–003 | Armed, force, stay, instant respectively | Replace mode flags only. The exit delay may follow shortly |
 | 064 N=004–007 | Status indicators | No change to arm mode |
 | 065 N=001 | Exit Delay flag active | `exit_delay=True, entry_delay=False` |
 | 065 N=002 | Entry Delay flag active | `entry_delay=True, exit_delay=False` |
@@ -172,11 +172,17 @@ ASCII Programming Guide §"System Event Group Codes" (page 18):
 **Important:** G065 N=000 is the *Ready* status flag, not a "delay cleared"
 signal.  It can fire while exit delay is still active (an area can be Ready
 *and* in Exit Delay simultaneously — Ready means no zones are open).
-Home Assistant receives `arming` while the exit delay is active. An arm or
-disarm event ends it. An armed RA snapshot also ends it if the keypad event
-was missed. A disarmed RA alone is ambiguous during countdown and leaves
-the delay intact. Disarm events reset all mode flags so a previous stay
-mode cannot survive the next arm. A reported alarm takes precedence.
+Home Assistant receives `arming` while the exit delay is active. G064 can
+precede G065N001 by milliseconds. The mode defines the target during exit.
+An arm or disarm event ends the delay. An active alarm takes precedence.
+
+RA has no exit-delay bit and can already indicate the selected mode during
+exit. The first G065N001 starts a monotonic deadline for that area using
+`PRT3_EXIT_DELAY`. If no final event arrives, the next poll started at or
+after the deadline resolves the state. A slow zone scan cannot promote an
+older RA to a confirmation. A missing reply leaves the delay in place.
+Before the deadline, a transition from an armed RA to D indicates cancellation.
+Some panels keep reporting D during exit, so D alone preserves the target.
 
 During entry, Home Assistant receives `pending`. An armed RA reply is
 expected throughout that countdown. A disarmed RA reply clears the entry

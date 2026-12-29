@@ -132,6 +132,20 @@ def test_mg6250_username_from_environment(monkeypatch):
     assert c.MG6250_USERNAME == "installer"
 
 
+@pytest.mark.parametrize("seconds", [0, 45, 120, 999])
+def test_prt3_exit_delay_seconds(monkeypatch, seconds):
+    monkeypatch.delenv("PAI_PRT3_EXIT_DELAY", raising=False)
+    assert _make_config(monkeypatch, {}).PRT3_EXIT_DELAY == 120
+    assert _make_config(monkeypatch, {"PRT3_EXIT_DELAY": seconds}).PRT3_EXIT_DELAY == seconds
+
+
+@pytest.mark.parametrize("seconds", [-1, 1000, 1.5, "120", True])
+def test_prt3_exit_delay_invalid(monkeypatch, seconds):
+    monkeypatch.delenv("PAI_PRT3_EXIT_DELAY", raising=False)
+    with pytest.raises(Exception, match="PRT3_EXIT_DELAY"):
+        _make_config(monkeypatch, {"PRT3_EXIT_DELAY": seconds})
+
+
 def test_prt3_user_code_empty_accepted(monkeypatch):
     """Empty PRT3_USER_CODE is valid (quick-arm mode)."""
     c = _make_config(monkeypatch, {"PRT3_USER_CODE": ""})
