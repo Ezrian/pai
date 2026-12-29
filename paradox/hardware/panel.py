@@ -363,7 +363,7 @@ class Panel:
         raise NotImplementedError("override control_zones in a subclass")
 
     @abstractmethod
-    def control_partitions(self, partitions, command) -> bool:
+    def control_partitions(self, partitions, command) -> typing.Optional[bool]:
         raise NotImplementedError("override control_partitions in a subclass")
 
     @abstractmethod

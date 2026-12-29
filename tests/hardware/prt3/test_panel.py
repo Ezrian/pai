@@ -589,8 +589,45 @@ async def test_control_partitions_no_retry_on_timeout(core, panel, monkeypatch):
         side_effect=[asyncio.TimeoutError, PRT3CommandEcho(cmd="AQ001", ok=True)]
     )
     result = await panel.control_partitions([1], "arm")
-    assert result is False
+    assert result is None
     assert core.connection.write.call_count == 1
+
+
+@pytest.mark.parametrize("action,code,echo", [
+    ("arm_stay", "", "AQ001"),
+    ("arm_stay", "1234", "AA001"),
+    ("disarm", "1234", "AD001"),
+])
+async def test_partition_timeout_only_applies_to_arm_disarm(
+    core, panel, monkeypatch, action, code, echo
+):
+    from paradox.config import config as cfg
+
+    monkeypatch.setattr(cfg, "PRT3_USER_CODE", code)
+    monkeypatch.setattr(cfg, "PRT3_COMMAND_TIMEOUT_MS", 1750)
+    monkeypatch.setattr(cfg, "IO_TIMEOUT", 0.5)
+    wait = core.connection.wait_for_message
+    wait.return_value = PRT3CommandEcho(cmd=echo, ok=True)
+    assert await panel.control_partitions([1], action) is True
+    assert wait.await_args.kwargs["timeout"] == 1.75
+    matches = wait.await_args.args[0]
+    assert matches(wait.return_value)
+    assert not matches(PRT3CommandEcho(cmd=echo[:2] + "002", ok=True))
+    assert matches(PRT3BufferFull())
+    await panel._prt3_send_wait(b"RA001\r", lambda m: isinstance(m, PRT3AreaStatus))
+    assert wait.await_args.kwargs["timeout"] == 0.5
+
+
+@pytest.mark.parametrize("missing", [0, 1])
+async def test_missing_partition_reply_is_not_masked_by_ok(core, panel, monkeypatch, missing):
+    from paradox.config import config as cfg
+
+    monkeypatch.setattr(cfg, "PRT3_USER_CODE", "1234")
+    replies = [PRT3CommandEcho(cmd=f"AD00{i}", ok=True) for i in (1, 2)]
+    replies[missing] = None
+    core.connection.wait_for_message.side_effect = replies
+    assert await panel.control_partitions([1, 2], "disarm") is None
+    assert core.connection.write.call_count == 2
 
 
 # ---------------------------------------------------------------------------

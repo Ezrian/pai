@@ -183,6 +183,7 @@ class PRT3Panel(Panel):
         command_bytes: bytes,
         predicate,
         retries: int = 1,
+        timeout: Optional[float] = None,
     ):
         """
         Write a PRT3 command and await a matching reply.
@@ -197,11 +198,15 @@ class PRT3Panel(Panel):
         :param retries:       Total attempts (1 = no retry, 2 = one retry…).
                               Retries are performed on timeout or on
                               PRT3BufferFull (``!``) — the panel dropped the
-                              command; a definitive reply (&ok or &fail) is
+                              command (unless the predicate accepts it as a
+                              definitive reply). A matching echo (&ok or &fail) is
                               returned immediately without retrying.
+        :param timeout:       Seconds to wait per attempt. Defaults to IO_TIMEOUT.
         :returns:             Matching PRT3Message, or None if all attempts
                               timed out or hit buffer-full.
         """
+        if timeout is None:
+            timeout = cfg.IO_TIMEOUT
         async with self.core.request_lock:
 
             def buffer_full_or_match(m):
@@ -211,11 +216,11 @@ class PRT3Panel(Panel):
                 self.core.connection.write(command_bytes)
                 try:
                     result = await self.core.connection.wait_for_message(
-                        buffer_full_or_match, timeout=cfg.IO_TIMEOUT
+                        buffer_full_or_match, timeout=timeout
                     )
                     if result is None:
                         raise asyncio.TimeoutError
-                    if isinstance(result, PRT3BufferFull):
+                    if isinstance(result, PRT3BufferFull) and not predicate(result):
                         logger.warning(
                             "PRT3: buffer full on attempt %d/%d: %s",
                             attempt,
@@ -520,8 +525,11 @@ class PRT3Panel(Panel):
 
     async def control_partitions(
         self, partitions: list, command: str, *, user_code: Optional[str] = None
-    ) -> bool:
-        """Select the code per call, without sharing it across concurrent requests."""
+    ) -> Optional[bool]:
+        """Use a per-command code in keypad mode or the configured code otherwise.
+
+        Return None if any reply is missing, otherwise whether any area accepted.
+        """
         if cfg.PRT3_PROMPT_FOR_CODE:
             # Enforce here too, including callers outside the MQTT interface.
             if not is_valid_prt3_code(user_code):
@@ -533,6 +541,8 @@ class PRT3Panel(Panel):
             user_code = cfg.PRT3_USER_CODE
 
         accepted = False
+        unconfirmed = False
+        timeout_ms = cfg.PRT3_COMMAND_TIMEOUT_MS
 
         for partition in partitions:
             built = self._build_partition_cmd(partition, command, user_code)
@@ -542,12 +552,23 @@ class PRT3Panel(Panel):
             msg = await self._prt3_send_wait(
                 cmd,
                 lambda m, ec=expected_echo: (
-                    isinstance(m, PRT3CommandEcho) and m.cmd == ec
+                    isinstance(m, PRT3BufferFull)
+                    or (isinstance(m, PRT3CommandEcho) and m.cmd == ec)
                 ),
                 retries=1,  # non-idempotent: retry can double-arm if echo was lost
+                timeout=timeout_ms / 1000,
             )
             if msg is None:
-                logger.warning("PRT3: timeout on %s partition %d", command, partition)
+                unconfirmed = True
+                logger.warning(
+                    "PRT3: %s partition %d unconfirmed (no reply within %d ms)",
+                    command, partition, timeout_ms,
+                )
+            elif isinstance(msg, PRT3BufferFull):
+                logger.warning(
+                    "PRT3: %s partition %d refused by module (buffer full)",
+                    command, partition,
+                )
             elif msg.ok:
                 logger.info("PRT3: %s partition %d accepted", command, partition)
                 accepted = True
@@ -558,7 +579,7 @@ class PRT3Panel(Panel):
                     partition,
                 )
 
-        return accepted
+        return None if unconfirmed else accepted
 
     # ------------------------------------------------------------------
     # Control — zones (not supported by PRT3)

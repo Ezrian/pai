@@ -86,6 +86,7 @@ class Config:
         # After G065N001, allow RA to confirm arming after this many seconds
         # if the module never sends a separate arming event.
         "PRT3_EXIT_DELAY": (120, int, (0, 999)),
+        "PRT3_COMMAND_TIMEOUT_MS": (2000, int, (1, 30000)),  # AA/AQ/AD echo only
         "PRT3_ZONE_CLASSES": [],  # Optional HA discovery overrides for zone open sensors
         "PRT3_MAX_ZONES": (
             96,
@@ -450,6 +451,8 @@ class Config:
 
         if not isinstance(self.PRT3_EXIT_DELAY, int):
             raise ValueError("PRT3_EXIT_DELAY must be a whole number of seconds")
+        if type(self.PRT3_COMMAND_TIMEOUT_MS) is not int:
+            raise ValueError("PRT3_COMMAND_TIMEOUT_MS must be a whole number of milliseconds")
 
         user_code = getattr(self, "PRT3_USER_CODE", "")
         if user_code and not is_valid_prt3_code(user_code):

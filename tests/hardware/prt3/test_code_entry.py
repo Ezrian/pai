@@ -98,14 +98,37 @@ async def test_keypad_to_wire(bridge, button, frame, caplog):
         assert not bridge.alarm.storage.get_container("partition")[1]["arm"]
 
 
-@pytest.mark.parametrize("reply", ["AD001&fail", "!", ""])
-async def test_no_retry_or_state_change_after_refusal(bridge, reply, caplog):
+@pytest.mark.parametrize("action,frame", [
+    ("arm_stay", b"AA001S038729\r"),
+    ("disarm", b"AD001038729\r"),
+])
+@pytest.mark.parametrize("reply,status", [
+    ("&fail", "refused"),
+    ("!", "refused"),
+    ("", "unconfirmed"),
+])
+async def test_keypad_command_confirmation(
+    bridge, monkeypatch, action, frame, reply, status, caplog
+):
+    monkeypatch.setattr(cfg, "PRT3_COMMAND_TIMEOUT_MS", 1750)
+    bridge.alarm.request_status_refresh = Mock()
+    partition = bridge.alarm.storage.get_container("partition")[1]
+    partition["arm"] = action == "disarm"
     conn = bridge.alarm.connection
+    if reply == "&fail":
+        reply = frame[:5].decode() + reply
     conn.wait_for_message = AsyncMock(return_value=parse_line(reply))
-    await send(bridge, '{"action":"disarm","code":"038729"}')
-    conn.write.assert_called_once_with(b"AD001038729\r")
-    assert bridge.alarm.storage.get_container("partition")[1]["arm"]
-    assert "refused" in bridge.publish.call_args.args[1]
+    await send(bridge, json.dumps({"action": action, "code": "038729"}))
+    conn.write.assert_called_once_with(frame)
+    conn.wait_for_message.assert_awaited_once()
+    assert conn.wait_for_message.await_args.kwargs["timeout"] == 1.75
+    bridge.alarm.request_status_refresh.assert_called_once()
+    assert partition["arm"] is (action == "disarm")
+    assert not bridge.alarm._partition_arm_freeze_until
+    assert f"Partition command {status}:" in bridge.publish.call_args.args[1]
+    if status == "unconfirmed":
+        assert "1750 ms" in caplog.text
+        assert "refused" not in caplog.text
     assert "038729" not in caplog.text + str(bridge.publish.call_args_list)
 
 

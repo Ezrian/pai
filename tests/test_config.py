@@ -164,6 +164,22 @@ def test_prt3_invalid_code_is_private(monkeypatch, capsys):
     assert "03872x" not in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("milliseconds", [1, 500, 1750, 30000])
+def test_prt3_command_timeout(monkeypatch, milliseconds):
+    monkeypatch.delenv("PAI_PRT3_COMMAND_TIMEOUT_MS", raising=False)
+    assert _make_config(monkeypatch, {}).PRT3_COMMAND_TIMEOUT_MS == 2000
+    cfg = _make_config(monkeypatch, {"PRT3_COMMAND_TIMEOUT_MS": milliseconds})
+    assert cfg.PRT3_COMMAND_TIMEOUT_MS == milliseconds
+    assert cfg.PRT3_EXIT_DELAY == 120
+
+
+@pytest.mark.parametrize("milliseconds", [-1, 0, 30001, 1.5, "2000", True])
+def test_prt3_command_timeout_invalid(monkeypatch, milliseconds):
+    monkeypatch.delenv("PAI_PRT3_COMMAND_TIMEOUT_MS", raising=False)
+    with pytest.raises(Exception, match="PRT3_COMMAND_TIMEOUT_MS"):
+        _make_config(monkeypatch, {"PRT3_COMMAND_TIMEOUT_MS": milliseconds})
+
+
 def test_prt3_user_code_empty_accepted(monkeypatch):
     """Empty PRT3_USER_CODE is valid (quick-arm mode)."""
     c = _make_config(monkeypatch, {"PRT3_USER_CODE": ""})

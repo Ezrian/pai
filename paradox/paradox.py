@@ -605,7 +605,8 @@ class Paradox:
 
     async def control_partition(
         self, partition: str, command: str, *, user_code: Optional[str] = None
-    ) -> bool:
+    ) -> Optional[bool]:
+        """Return None when PRT3 sent the command but received no confirmation."""
         command = command.lower()
         logger.info("Control Partition: %s - %s", partition, command)
 
@@ -633,6 +634,8 @@ class Paradox:
             logger.debug("control_partition canceled")
         except asyncio.TimeoutError:
             logger.error("control_partition timeout")
+            if cfg.CONNECTION_TYPE == "PRT3":
+                accepted = None
 
         # Reflect command outcome immediately so HA state matches reality
         # without waiting for RA polling (which lags 4–7 s on a busy panel)
@@ -640,7 +643,12 @@ class Paradox:
         # disarms during exit delay.  The panel's &OK echo is authoritative.
         # The 3 s freeze prevents a stale RA reply (panel hasn't internally
         # settled yet) from briefly re-asserting arm=True after the disarm.
-        if accepted and cfg.CONNECTION_TYPE == "PRT3" and command == "disarm":
+        # A group result cannot identify which areas acknowledged the disarm.
+        # Let the requested status refresh reconcile those areas individually.
+        if (
+            accepted and cfg.CONNECTION_TYPE == "PRT3"
+            and command == "disarm" and len(partitions_selected) == 1
+        ):
             change = {
                 "arm": False,
                 "arm_stay": False,

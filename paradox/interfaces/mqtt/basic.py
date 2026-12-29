@@ -297,12 +297,13 @@ class BasicMQTTInterface(AbstractMQTTInterface):
         if user_code is None:
             accepted = await self.alarm.control_partition(element, command)
         else:
-            accepted = await self.alarm.control_partition(element, command, user_code=user_code)
+            accepted = await self.alarm.control_partition(
+                element, command, user_code=user_code
+            )
 
         if not accepted:
-            message = "Partition command refused: {}={} user: {}".format(
-                element, command, user
-            )
+            status = "unconfirmed" if accepted is None else "refused"
+            message = f"Partition command {status}: {element}={command} user: {user}"
             logger.warning(message)
         else:
             message = "Partition command accepted: {}={} user: {}".format(
