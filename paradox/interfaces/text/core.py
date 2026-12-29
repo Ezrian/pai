@@ -73,8 +73,10 @@ class AbstractTextInterface(AsyncInterface):
 
         # Process a Partition Command
         elif element_type == "partition":
-            if not await self.alarm.control_partition(element, command):
-                m = f"Partition command error: {element}={command}"
+            accepted = await self.alarm.control_partition(element, command)
+            if not accepted:
+                status = "unconfirmed" if accepted is None else "error"
+                m = f"Partition command {status}: {element}={command}"
                 logger.warning(m)
                 return m
 

@@ -270,10 +270,10 @@ class BasicMQTTInterface(AbstractMQTTInterface):
         logger.info(message)
         self._publish_command_status(message)
 
-        if not await self.alarm.control_partition(element, command):
-            message = "Partition command refused: {}={} user: {}".format(
-                element, command, user
-            )
+        accepted = await self.alarm.control_partition(element, command)
+        if not accepted:
+            status = "unconfirmed" if accepted is None else "refused"
+            message = f"Partition command {status}: {element}={command} user: {user}"
             logger.warning(message)
         else:
             message = "Partition command accepted: {}={} user: {}".format(
