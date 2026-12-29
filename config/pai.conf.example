@@ -36,7 +36,9 @@ import logging
 #     {"zones": "2,4-6", "device_class": "door"},
 #     {"zones": "10", "device_class": "window"},
 # ]
-# PRT3_USER_CODE = ''                 # User code for arm/disarm (e.g. '1234').
+# PRT3_PROMPT_FOR_CODE = False        # True requires a fresh code via MQTT for every
+#                                     # arm/disarm. Secure MQTT before enabling.
+# PRT3_USER_CODE = ''                 # Ignored when PRT3_PROMPT_FOR_CODE is True.
 #                                     # Leave empty to use quick-arm (requires
 #                                     # One-Touch Arming enabled on the panel).
 #                                     # Disarm always requires a user code.

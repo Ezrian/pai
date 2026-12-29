@@ -106,7 +106,8 @@ CONNECTION_TYPE = 'PRT3'
 PRT3_SERIAL_PORT = '/dev/ttyUSB0'   # Port the PRT3 module is attached to
 PRT3_SERIAL_BAUD = 9600             # Use 9600, 19200 or 57600 to match the module
 
-# User code for arm/disarm commands.  Must be 1–6 digits, or leave empty
+PRT3_PROMPT_FOR_CODE = False  # Optional Home Assistant numeric keypad
+# Default mode only. The saved code must be 1–6 digits, or leave empty
 # to use quick-arm (requires One-Touch Arming enabled on the panel).
 # Disarm always requires a valid user code.  An invalid format is rejected
 # at startup so a misconfigured code fails fast rather than silently at
@@ -147,7 +148,7 @@ The payload is ignored — any publish to the topic triggers the key.
 
 ## Home Assistant integration
 
-With `MQTT_HOMEASSISTANT_AUTODISCOVERY_ENABLE = True` (default), PAI publishes
+With `MQTT_HOMEASSISTANT_AUTODISCOVERY_ENABLE = True`, PAI publishes
 discovery configs for:
 
 - **alarm_control_panel** entities — one per area
@@ -155,6 +156,31 @@ discovery configs for:
 - **button** entities — one per entry in `PRT3_UTILITY_KEYS`
 
 The alarm panel entity supports: `disarm`, `arm_away`, `arm_home`, `arm_night`.
+
+### Enter a code for each command
+
+Keep `PRT3_PROMPT_FOR_CODE = False` for the existing saved code or quick-arm
+behavior. Set it to `True` and restart PAI to enable the
+[Home Assistant numeric keypad](https://www.home-assistant.io/integrations/alarm_control_panel.mqtt/#configurations-with-remote-code-validation).
+Discovery uses `REMOTE_CODE` and keeps the existing entity IDs and topics.
+The panel checks the code. An unsuccessful command is never retried.
+
+In this mode, each partition command requires its own code. PAI ignores
+`PRT3_USER_CODE` and `MQTT_HOMEASSISTANT_CODE`. Clear those fields to remove
+old values from the configuration. Legacy commands without a code, toggle
+codes and quick-arm are unavailable. PAI rejects combining this mode with
+`MQTT_CHALLENGE_SECRET` because the keypad cannot answer a challenge.
+
+Automations must supply a code as a string. A direct MQTT client must send
+non-retained JSON such as `{"action":"arm_stay","code":"0123"}` to one
+partition's command topic. Actions are `arm`, `arm_stay`, `arm_sleep` and
+`disarm`. The code must contain 1–6 ASCII digits, including any leading zeros.
+
+**Protect the MQTT connection before enabling this option.** The code is
+part of the command payload. Use TLS on both connections to the broker and
+limit read and write access to the command topics. Home Assistant MQTT debug
+logs, automation traces and broker monitoring can expose codes. Keep these
+diagnostics off when using real codes.
 
 ### Arming states
 
@@ -205,5 +231,5 @@ only. Arm, disarm and panic commands are still sent once.
 - **Utility keys are not idempotent**: each command triggers the programmed
   action once (e.g. a gate toggle).  PAI sends no retries for utility key
   commands to avoid double-triggering.
-- **User code required for disarm**: quick-arm (One-Touch) is supported for
-  arming, but disarm always requires `PRT3_USER_CODE` to be set.
+- **User code required for disarm**: supply it in `PRT3_USER_CODE` in the
+  default mode or enter it for each command in keypad mode.

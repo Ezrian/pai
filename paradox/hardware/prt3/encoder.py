@@ -102,8 +102,8 @@ def _validate_code(code: str) -> None:
         raise ValueError(
             f"code must be at most {_CODE_MAX_LEN} digits, got {len(code)!r}"
         )
-    if not code.isdigit():
-        raise ValueError(f"code must contain only digits, got {code!r}")
+    if not code.isascii() or not code.isdigit():
+        raise ValueError("code must contain only ASCII digits")
 
 
 def _cmd(s: str) -> bytes:

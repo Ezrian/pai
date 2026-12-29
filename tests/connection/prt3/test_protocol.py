@@ -244,6 +244,18 @@ def test_send_message_redacts_user_code_in_dump(monkeypatch, caplog, cmd_bytes):
         loop.close()
 
 
+def test_serial_loopback_does_not_expose_codes(monkeypatch, caplog):
+    from paradox.config import config as cfg
+
+    monkeypatch.setattr(cfg, "LOGGING_DUMP_PACKETS", True)
+    proto, handler = _make_proto()
+    with caplog.at_level(logging.DEBUG, logger="PAI"):
+        proto.data_received(b"\x00AA001S038729\rAA001&OK\rAD001038729\rAD001&fail\r")
+    assert handler.messages == [b"AA001&OK\r", b"AD001&fail\r"]
+    assert "038729" not in caplog.text
+    assert b"038729".hex() not in caplog.text
+
+
 def test_send_message_does_not_redact_non_code_commands(monkeypatch, caplog):
     """Commands without user codes (AQ/PE/RA/...) dump in full as before."""
     from paradox.config import config as cfg

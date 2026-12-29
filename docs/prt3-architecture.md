@@ -70,7 +70,7 @@ Minimal additions to existing files:
 **`paradox/config.py`** — adds `"PRT3"` to the `CONNECTION_TYPE` allowed list and
 new `PRT3_*` config keys (`PRT3_SERIAL_PORT`, `PRT3_SERIAL_BAUD`, `PRT3_MAX_AREAS`,
 `PRT3_MAX_ZONES`, `PRT3_MAX_USERS`, `PRT3_USER_CODE`, `PRT3_COMM_TIMEOUT`,
-`PRT3_UTILITY_KEYS`).
+`PRT3_PROMPT_FOR_CODE`, `PRT3_UTILITY_KEYS`).
 
 **`paradox/paradox.py`** — one `elif cfg.CONNECTION_TYPE == "PRT3":` branch in the
 `connection` property; a guard in `connect()` that skips the binary panel detection
@@ -79,6 +79,10 @@ path and directly instantiates `PRT3Panel`; protocol-gap guards for `sync_time`,
 
 **`paradox/interfaces/mqtt/`** — utility key button discovery (`UtilityKeyButton`
 entity, HA discovery publish, MQTT subscription and command handler).
+With `PRT3_PROMPT_FOR_CODE`, discovery requests a numeric keypad. The MQTT
+handler validates the action and code format before legacy user parsing.
+The code travels as a keyword argument through the core to the PRT3 panel.
+The driver refuses missing codes even for callers outside MQTT.
 
 Everything else is either inherited unchanged or lives in the new modules above.
 
@@ -95,8 +99,8 @@ Everything else is either inherited unchanged or lives in the new modules above.
 | `Paradox._on_status_update` | Yes |
 | `Paradox._on_event` | Yes |
 | `Paradox._update_partition_states` | Yes |
-| MQTT interface | Yes — unchanged |
-| Home Assistant discovery | Yes — unchanged |
+| MQTT interface | Optional JSON commands for one partition at a time |
+| Home Assistant discovery | Optional remote code validation |
 | All text / GSM / push interfaces | Yes — unchanged |
 | `InterfaceManager` | Yes — unchanged |
 | Config loading / env override | Yes — unchanged |
@@ -251,6 +255,6 @@ t+3.7s   RA poll returns arm_state='disarmed'
 | Panel count | Only one area/zone count configuration; must be set to match the physical panel |
 | EVO48 / EVO96 / EVO192 / DGP-848 differences | Max zones and areas differ; controlled by config, not auto-detected |
 | Quick Arm | Requires "One-Touch Arming" enabled on the panel; otherwise the command is silently ignored |
-| User codes | Codes must be provided at command time; PAI does not store or manage user codes |
+| User codes | Saved in configuration by default or provided per command in keypad mode |
 | Event history | PRT3 does not replay buffered events on connect; only live events are received |
 | Reconnection | On serial disconnect, all in-flight label/status requests are lost; full re-init on reconnect |
