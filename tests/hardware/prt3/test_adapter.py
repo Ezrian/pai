@@ -161,6 +161,7 @@ class TestPartitionStatusFromArea:
             "audible_alarm": False,
             "strobe_alarm": False,
             "alarms_in_memory": False,
+            "entry_delay": False,
         }
 
     def test_all_flags_set(self):
@@ -185,9 +186,10 @@ class TestPartitionStatusFromArea:
         r = partition_status_from_area(_area(area=5))
         assert "area" not in r
 
-    def test_returns_nine_keys(self):
-        r = partition_status_from_area(_area())
-        assert len(r) == 9
+    def test_armed_poll_preserves_entry_delay(self):
+        r = partition_status_from_area(_area(arm_state=ARM_AWAY))
+        assert "entry_delay" not in r
+        assert r["exit_delay"] is False
 
 
 # ---------------------------------------------------------------------------

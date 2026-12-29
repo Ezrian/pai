@@ -337,6 +337,21 @@ async def test_mid_poll_event_supersedes_old_mode(panel, monkeypatch, snapshot, 
     assert status["zone_open"] == {1: False}
 
 
+async def test_mid_poll_entry_delay_supersedes_disarmed_snapshot(panel, monkeypatch):
+    monkeypatch.setattr("paradox.hardware.prt3.panel.cfg.PRT3_MAX_AREAS", 2)
+    monkeypatch.setattr("paradox.hardware.prt3.panel.cfg.PRT3_MAX_ZONES", 1)
+
+    async def reply(command, predicate, retries):
+        if command.startswith(b"RA"):
+            return panel.parse_message(command[:5] + b"DOOOOOO")
+        panel.parse_message(b"G065N002A001")
+        return panel.parse_message(b"RZ001COOOO")
+
+    monkeypatch.setattr(panel, "_prt3_send_wait", reply)
+    status = await panel.request_status(0)
+    assert status["partition_entry_delay"] == {2: False}
+
+
 async def test_request_status_skips_fail_areas(core, panel, monkeypatch):
     """Areas returning &fail are silently excluded from the result."""
     from paradox.config import config as cfg

@@ -904,7 +904,7 @@ class Paradox:
         try:
             self._apply_prt3_event_change(evt)
             ps.sendEvent(evt)
-            if evt.type == "partition":
+            if evt.type == "partition" and evt.change:
                 self._update_partition_states()
         except (KeyError, AttributeError) as exc:
             logger.warning("handle_prt3_event_message: storage dispatch error: %s", exc)
@@ -917,9 +917,13 @@ class Paradox:
             return
         if evt.type == "partition" and evt.id in (0, 255):
             partitions = self.storage.get_container("partition")
-            # G064 A255 identifies at least one area, not which one. Let
-            # fresh RA replies resolve the modes on multi-area systems.
-            if evt.id == 255 and evt.subtype == "status_armed" and len(partitions) != 1:
+            # G064/G065 A255 identifies at least one area, not which one.
+            # Avoid assigning the same mode or countdown to every partition.
+            if (
+                evt.id == 255
+                and evt.additional_data["group"] in (64, 65)
+                and len(partitions) != 1
+            ):
                 self.request_status_refresh()
                 return
             for pid in partitions.keys():
@@ -1066,6 +1070,7 @@ class Paradox:
         """
         current_state is fully HomeAssistant compatible. Check HASS manual before making any changes.
         """
+        is_prt3 = cfg.CONNECTION_TYPE == "PRT3"
         for _, properties in self.storage.get_container("partition").items():
             # Definitions are loaded for every partition slot the panel has,
             # labels only for the ones actually in use, so unlabelled slots sit
@@ -1098,10 +1103,11 @@ class Paradox:
             else:
                 change["target_state"] = change["current_state"] = "disarmed"
 
-            if properties.get("exit_delay") and not (
-                cfg.CONNECTION_TYPE == "PRT3" and change["current_state"] == "triggered"
-            ):
-                change["current_state"] = "arming"
+            if not (is_prt3 and change["current_state"] == "triggered"):
+                if properties.get("exit_delay"):
+                    change["current_state"] = "arming"
+                elif is_prt3 and properties.get("entry_delay"):
+                    change["current_state"] = "pending"
 
             self.storage.update_container_object("partition", properties["key"], change)
 

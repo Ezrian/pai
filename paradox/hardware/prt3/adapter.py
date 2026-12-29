@@ -101,6 +101,10 @@ def partition_status_from_area(msg: PRT3AreaStatus) -> dict:
     # armed mode or an active alarm supersedes the pending exit delay.
     if status["arm"] or msg.alarm:
         status["exit_delay"] = False
+    # RA has no countdown bits. An armed snapshot is normal during entry,
+    # but disarm or an active alarm ends it even if we missed the event.
+    if not status["arm"] or msg.alarm:
+        status["entry_delay"] = False
     return status
 
 

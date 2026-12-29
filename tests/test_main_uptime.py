@@ -27,10 +27,6 @@ class FakeAlarm:
         pass
 
 
-async def _nosleep(*args, **kwargs):
-    return None
-
-
 async def run_scripted(script, caplog):
     alarm = FakeAlarm(script)
     interface_manager = MagicMock()
@@ -46,13 +42,50 @@ async def run_scripted(script, caplog):
         pai_main, "InterfaceManager", return_value=interface_manager
     ), patch.object(
         asyncio.get_running_loop(), "add_signal_handler"
-    ), patch.object(pai_main.asyncio, "sleep", new=_nosleep), patch.object(
+    ), patch.object(pai_main, "_wait_for_reconnect"), patch.object(
         pai_main.time, "monotonic", monotonic
     ):
         with caplog.at_level(logging.DEBUG, logger="PAI"):
             await pai_main._run(alarm)
 
     return [r.message for r in caplog.records]
+
+
+async def test_reconnect_delays_are_capped_and_reset_after_a_session():
+    alarm = FakeAlarm(["fail"] * 6 + ["ok", "fail", "fail", "stop"])
+    with patch.object(pai_main, "InterfaceManager"), patch.object(
+        asyncio.get_running_loop(), "add_signal_handler"
+    ), patch.object(pai_main, "_wait_for_reconnect") as wait:
+        await pai_main._run(alarm)
+    assert [call.args[1] for call in wait.await_args_list] == [5, 5, 8, 16, 30, 30, 5, 5, 8]
+
+
+async def test_retry_after_timeout():
+    alarm = FakeAlarm(["fail", "stop"])
+    with patch.object(pai_main, "InterfaceManager"), patch.object(
+        asyncio.get_running_loop(), "add_signal_handler"
+    ), patch.object(pai_main, "RECONNECT_DELAYS", (0,)):
+        await pai_main._run(alarm)
+    assert alarm.attempts == 2
+
+
+async def test_sigterm_interrupts_reconnect_wait():
+    handlers = {}
+    loop = asyncio.get_running_loop()
+
+    class OfflineAlarm(FakeAlarm):
+        async def full_connect(self):
+            self.attempts += 1
+            loop.call_soon(handlers[signal.SIGTERM])
+            raise ConnectionError("Port unavailable")
+
+    alarm = OfflineAlarm([])
+    with patch.object(pai_main, "InterfaceManager") as manager, patch.object(
+        loop, "add_signal_handler", side_effect=handlers.__setitem__
+    ), patch.object(pai_main, "RECONNECT_DELAYS", (30,)):
+        await asyncio.wait_for(pai_main._run(alarm), timeout=1)
+    assert alarm.attempts == 1
+    manager.return_value.stop.assert_called_once()
 
 
 @pytest.mark.parametrize("failures", [1, 3])

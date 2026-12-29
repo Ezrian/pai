@@ -161,6 +161,16 @@ The alarm panel entity supports: `disarm`, `arm_away`, `arm_home`, `arm_night`.
 | `pending` | Entry delay in progress |
 | `triggered` | Alarm active |
 
+The PRT3 announces entry with `G065N002`. While waiting for a code, an
+armed status reply keeps the partition in `pending`. A disarm event or a
+disarmed area reply ends the wait. An active alarm takes precedence.
+The late-to-close warning `G012N002` leaves the current state unchanged.
+
+After a connection failure, PAI waits 5, 5, 8, 16 and then 30 seconds
+between attempts. A successful connection resets this schedule. Stopping
+the service interrupts the wait. This schedule applies to reconnections
+only. Arm, disarm and panic commands are still sent once.
+
 ---
 
 ## Limitations (v1)
