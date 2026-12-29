@@ -236,6 +236,7 @@ async def test_corrupt_frame_then_retry(core, panel, monkeypatch):
     ]
     assert panel.diagnostics.invalid_frames == 1
     assert panel.diagnostics.failed_reads == 0
+    assert panel.diagnostics.recovered_reads == 2
     assert panel.diagnostics.last_communication.endswith("+00:00")
     assert panel.diagnostics.poll_duration >= 0
 
@@ -254,7 +255,40 @@ async def test_failed_read_counted_once_and_no_guessed_state(core, panel, monkey
         b"RA001\r", b"RA001\r", b"RZ001\r"
     ]
     assert panel.diagnostics.failed_reads == 1
+    assert panel.diagnostics.recovered_reads == 0
     assert panel.diagnostics.last_communication is None
+
+
+async def test_retry_rejection_is_not_a_recovery(core, panel, monkeypatch):
+    from paradox.config import config as cfg
+
+    monkeypatch.setattr(cfg, "PRT3_MAX_AREAS", 1)
+    monkeypatch.setattr(cfg, "PRT3_MAX_ZONES", 1)
+    core.connection.wait_for_message.side_effect = [
+        asyncio.TimeoutError, _fail_echo("RA001"), _zone_status(1)
+    ]
+    await panel.request_status(0)
+    assert panel.diagnostics.recovered_reads == 0
+
+
+def test_connection_time_is_stable_until_reconnect(panel, monkeypatch):
+    from datetime import datetime, timezone
+    from unittest.mock import Mock
+
+    clock = Mock()
+    clock.now.side_effect = [
+        datetime(2026, 1, day, tzinfo=timezone.utc) for day in (1, 2)
+    ]
+    monkeypatch.setattr("paradox.hardware.prt3.diagnostics.datetime", clock)
+    stats = panel.diagnostics
+    stats.connected()
+    stats.recovered_reads = 2
+    first = stats.snapshot()["connected_since"]
+    assert first == stats.snapshot()["connected_since"] == "2026-01-01T00:00:00+00:00"
+    stats.connected()
+    assert stats.snapshot()["connected_since"] == "2026-01-02T00:00:00+00:00"
+    assert stats.recovered_reads == 2
+    assert stats.reconnections == 1
 
 
 async def test_event_immediately_after_reply(panel, caplog):

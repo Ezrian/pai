@@ -1,4 +1,6 @@
+import asyncio
 import logging
+import signal
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -42,6 +44,8 @@ async def run_scripted(script, caplog):
 
     with patch.object(
         pai_main, "InterfaceManager", return_value=interface_manager
+    ), patch.object(
+        asyncio.get_running_loop(), "add_signal_handler"
     ), patch.object(pai_main.asyncio, "sleep", new=_nosleep), patch.object(
         pai_main.time, "monotonic", monotonic
     ):
@@ -65,12 +69,39 @@ async def test_recovery_is_logged_after_a_real_session_drops(caplog):
 
     assert [m for m in messages if "Panel connection ended after" in m]
     assert [m for m in messages if "Connection recovered after" in m]
+    ends = [r.levelno for r in caplog.records if "Panel connection ended after" in r.message]
+    assert ends == [logging.WARNING, logging.INFO]
 
 
 async def test_first_successful_connect_logs_no_recovery(caplog):
     messages = await run_scripted(["stop"], caplog)
 
     assert not [m for m in messages if "Connection recovered" in m]
+
+
+@pytest.mark.parametrize("poll_interrupted", [True, False])
+async def test_sigterm_is_a_planned_stop(caplog, poll_interrupted):
+    handlers = {}
+
+    class TerminatingAlarm(FakeAlarm):
+        async def loop(self):
+            task = handlers[signal.SIGTERM]()
+            assert handlers[signal.SIGTERM]() is task
+            await asyncio.sleep(0)
+            if poll_interrupted:
+                raise ConnectionError("Not connected")
+
+        async def disconnect(self):
+            await asyncio.sleep(0)
+
+    with patch.object(pai_main, "InterfaceManager") as manager, patch.object(
+        asyncio.get_running_loop(), "add_signal_handler", side_effect=handlers.__setitem__
+    ), caplog.at_level(logging.INFO, logger="PAI"):
+        await pai_main._run(TerminatingAlarm(["ok"]))
+    manager.return_value.stop.assert_called_once()
+    assert "Captured signal SIGTERM" in caplog.text
+    assert "Panel connection ended after" in caplog.text
+    assert not any(r.levelno >= logging.WARNING for r in caplog.records)
 
 
 async def test_banner_reports_version_and_connection(caplog):

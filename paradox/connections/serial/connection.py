@@ -19,9 +19,19 @@ class SerialCommunication(Connection, ConnectionHandler):
         self.port_path = port
         self.baud = baud
         self.connected_future = None
+        self._closing = False
+
+    async def close(self):
+        self._closing = True
+        try:
+            await super().close()
+        finally:
+            self._closing = False
 
     def on_connection_loss(self):
-        logger.error("Connection to panel was lost")
+        # The protocol already logs transport exceptions, including on close.
+        if not self._closing:
+            logger.error("Connection to panel was lost")
         self.connected = False
         if not self.connected_future.done():
             self.connected_future.set_result(self.connected)

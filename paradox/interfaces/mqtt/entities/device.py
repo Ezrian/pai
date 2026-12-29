@@ -1,3 +1,5 @@
+import os
+
 from paradox.data.model import DetectedPanel
 
 
@@ -21,10 +23,14 @@ class Device:
         return self.panel.firmware_version
 
     def serialize(self):
+        software = self.firmware_version
+        enhanced = os.environ.get("PAI_ENHANCED_VERSION")
+        if self.model == "PRT3" and enhanced and software == "N/A":
+            software = f"PAI Enhanced {enhanced}"
         return dict(
             manufacturer="Paradox",
             model=self.model,
             identifiers=[f"Paradox_{self.serial_number}"],
             name=self.model,
-            sw_version=self.firmware_version,
+            sw_version=software,
         )

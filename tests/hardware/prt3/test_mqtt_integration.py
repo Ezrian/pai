@@ -141,10 +141,22 @@ def test_prt3_diagnostic_discovery(monkeypatch, connection_type):
     iface.alarm.storage.get_container.return_value = {}
     iface._publish_when_ready(DetectedPanel(None, "PRT3", "N/A", "test"), {})
     configs = [json.loads(c.args[1]) for c in iface.publish.call_args_list]
+    pai_status = configs[0]
+    assert pai_status["unique_id"] == "paradox_test_pai_status"
+    assert pai_status["name"] == "PAI Status"
+    assert pai_status["state_topic"] == "test/state"
+    assert "availability_topic" not in pai_status
+    assert iface.publish.call_args_list[0].args[0] == (
+        f"{cfg.MQTT_HOMEASSISTANT_DISCOVERY_PREFIX}/sensor/test/pai_status/config"
+    )
     if connection_type != "PRT3":
         assert len(configs) == 1
+        assert "entity_category" not in pai_status
+        assert "icon" not in pai_status
         return
 
+    assert pai_status["entity_category"] == "diagnostic"
+    assert pai_status["icon"] == "mdi:lan-connect"
     stats = iface.alarm.prt3_diagnostics = PRT3Diagnostics()
     stats.connected()
     stats.received()
@@ -156,17 +168,37 @@ def test_prt3_diagnostic_discovery(monkeypatch, connection_type):
     values = json.loads(payload)
     assert values["poll_duration"] == 0.125
     assert values["uptime"] >= 0
-    assert len(values) == 6
-    assert len(configs) == len({c["unique_id"] for c in configs}) == 7
+    assert values["connected_since"].endswith("+00:00")
+    assert values["recovered_reads"] == 0
+    assert len(values) == 8
+    assert len(configs) == len({c["unique_id"] for c in configs}) == 8
     assert {c["value_template"] for c in configs[1:]} == {
-        "{{ value_json." + key + " }}" for key in values
+        "{{ value_json." + key + " | default(none) }}" for key in values if key != "uptime"
     }
+    by_id = {c["unique_id"]: c for c in configs}
+    uptime = by_id["paradox_test_diagnostic_prt3_uptime"]
+    assert uptime["device_class"] == "timestamp"
+    assert "unit_of_measurement" not in uptime
+    assert "value_json.connected_since" in uptime["value_template"]
+    assert by_id["paradox_test_diagnostic_prt3_poll_duration"]["unit_of_measurement"] == "s"
     for config in configs[1:]:
+        if "device_class" not in config:
+            assert config["icon"].startswith("mdi:")
         assert config["state_topic"] == topic
         assert config["device"] == configs[0]["device"]
         assert config["entity_category"] == "diagnostic"
         assert config["availability_topic"] == "test/available"
         assert "command_topic" not in config
+
+
+def test_prt3_software_version_scoped_to_bridge(monkeypatch):
+    monkeypatch.delenv("PAI_ENHANCED_VERSION", raising=False)
+    assert _make_device().serialize()["sw_version"] == "N/A"
+    monkeypatch.setenv("PAI_ENHANCED_VERSION", "test")
+    assert _make_device().serialize()["sw_version"] == "PAI Enhanced test"
+    assert _make_device(model="EVO").serialize()["sw_version"] == "N/A"
+    hardware = Device(DetectedPanel(None, "PRT3", "1.23", "test"))
+    assert hardware.serialize()["sw_version"] == "1.23"
 
 
 async def test_prt3_connect_no_panel_detected_on_comm_fail(monkeypatch):

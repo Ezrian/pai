@@ -380,6 +380,13 @@ class Config:
         entries = self._read_config()
         self._update_from_environment(entries)
 
+        # Supervisor uses a named dropdown. Existing PAI configs use numbers.
+        level = entries.get("LOGGING_LEVEL_CONSOLE")
+        if isinstance(level, str):
+            if level not in ("DEBUG", "INFO", "WARNING", "ERROR"):
+                raise ValueError("Unsupported LOGGING_LEVEL_CONSOLE")
+            entries["LOGGING_LEVEL_CONSOLE"] = logging.getLevelName(level)
+
         # Set values
         for k, v in entries.items():
             if k[0].isupper() and k in self.DEFAULTS:

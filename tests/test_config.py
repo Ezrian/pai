@@ -106,6 +106,20 @@ def _make_config(monkeypatch, entries: dict):
     return c
 
 
+@pytest.mark.parametrize("level,expected", [
+    ("DEBUG", 10), ("INFO", 20), ("WARNING", 30), ("ERROR", 40), (30, 30),
+])
+def test_console_log_level(monkeypatch, level, expected):
+    monkeypatch.delenv("PAI_LOGGING_LEVEL_CONSOLE", raising=False)
+    assert _make_config(monkeypatch, {"LOGGING_LEVEL_CONSOLE": level}).LOGGING_LEVEL_CONSOLE == expected
+
+
+def test_console_log_level_invalid(monkeypatch):
+    monkeypatch.delenv("PAI_LOGGING_LEVEL_CONSOLE", raising=False)
+    with pytest.raises(ValueError, match="LOGGING_LEVEL_CONSOLE"):
+        _make_config(monkeypatch, {"LOGGING_LEVEL_CONSOLE": "UNKNOWN"})
+
+
 def test_mg6250_username_from_config(monkeypatch):
     monkeypatch.delenv("PAI_MG6250_USERNAME", raising=False)
     c = _make_config(monkeypatch, {"MG6250_USERNAME": "installer"})

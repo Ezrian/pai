@@ -10,6 +10,8 @@ Coverage:
     no active transport
 """
 
+import asyncio
+import logging
 from typing import List, Tuple
 from unittest.mock import MagicMock
 
@@ -27,6 +29,25 @@ from paradox.connections.serial.connection import SerialCommunication
 
 def test_prt3_protocol_is_connection_protocol():
     assert issubclass(PRT3Protocol, ConnectionProtocol)
+
+
+@pytest.mark.parametrize("planned", [True, False])
+async def test_prt3_close_logs_only_unexpected_loss_as_error(planned, caplog):
+    link = PRT3SerialConnection("test")
+    link.connected_future = asyncio.get_running_loop().create_future()
+    protocol = link._protocol = link.make_protocol()
+    transport = MagicMock()
+    transport.close.side_effect = lambda: protocol.connection_lost(None)
+    protocol.connection_made(transport)
+    assert link.connected
+    with caplog.at_level(logging.INFO, logger="PAI"):
+        if planned:
+            await link.close()
+        else:
+            protocol.connection_lost(None)
+    assert not link.connected
+    assert ("Connection to panel was lost" in caplog.text) == (not planned)
+    assert any(r.levelno >= logging.ERROR for r in caplog.records) == (not planned)
 
 
 def test_prt3_serial_connection_is_serial_communication():

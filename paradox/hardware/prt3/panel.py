@@ -223,6 +223,10 @@ class PRT3Panel(Panel):
                             command_bytes[:5],  # [:5] excludes user code
                         )
                         continue
+                    # Count a recovered status only after a matching RA/RZ
+                    # response. A negative echo also ends the wait.
+                    if attempt > 1 and isinstance(result, (PRT3AreaStatus, PRT3ZoneStatus)):
+                        self.diagnostics.recovered_reads += 1
                     return result
                 except asyncio.TimeoutError:
                     if attempt < retries:

@@ -15,6 +15,9 @@ class PAIStatusSensor(AbstractEntity):
         config = super().serialize()
 
         del config["availability_topic"]
+        if cfg.CONNECTION_TYPE == "PRT3":
+            config["entity_category"] = "diagnostic"
+            config["icon"] = "mdi:lan-connect"
 
         return config
 
@@ -33,12 +36,20 @@ class PAIStatusSensor(AbstractEntity):
 
 class PRT3DiagnosticSensor(AbstractEntity):
     metrics = {
-        "uptime": ("Connection uptime", "duration"),
+        "uptime": ("Connection uptime", "timestamp"),
         "last_communication": ("Last communication", "timestamp"),
         "reconnections": ("Reconnections", None),
         "failed_reads": ("Failed reads", None),
+        "recovered_reads": ("Recovered reads", None),
         "invalid_frames": ("Invalid frames", None),
         "poll_duration": ("Last poll duration", "duration"),
+    }
+    # Timestamps and durations already have native Home Assistant icons.
+    icons = {
+        "reconnections": "mdi:connection",
+        "failed_reads": "mdi:alert-circle-outline",
+        "recovered_reads": "mdi:check-circle-outline",
+        "invalid_frames": "mdi:file-alert-outline",
     }
 
     def __init__(self, metric, device, availability_topic):
@@ -63,7 +74,11 @@ class PRT3DiagnosticSensor(AbstractEntity):
     def serialize(self):
         config = super().serialize()
         config["entity_category"] = "diagnostic"
-        config["value_template"] = "{{ value_json." + self.property + " }}"
+        # Keep the existing discovery topic and unique ID across the migration.
+        field = "connected_since" if self.property == "uptime" else self.property
+        config["value_template"] = "{{ value_json." + field + " | default(none) }}"
+        if self.property in self.icons:
+            config["icon"] = self.icons[self.property]
         device_class = self.metrics[self.property][1]
         if device_class:
             config["device_class"] = device_class
