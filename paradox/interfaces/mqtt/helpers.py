@@ -26,11 +26,19 @@ def get_control_topic_prefix(element_type):
     )
 
 
+def state_element_topic(element_type):
+    topic = ELEMENT_TOPIC_MAP.get(element_type, element_type)
+    # A legacy zone label can itself be "017". Never publish to its old topic.
+    if element_type == "zone" and cfg.CONNECTION_TYPE == "PRT3":
+        return f"prt3/{topic}"
+    return topic
+
+
 def get_state_topic_prefix(element_type):
     return "/".join(
         [
             cfg.MQTT_BASE_TOPIC,
             cfg.MQTT_STATES_TOPIC,
-            ELEMENT_TOPIC_MAP[element_type],
+            state_element_topic(element_type),
         ]
     )

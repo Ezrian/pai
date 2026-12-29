@@ -320,16 +320,16 @@ class TestLabelEntryFromReply:
         # sanitize_key converts spaces/special chars to underscores
         assert " " not in entry["key"]
 
-    def test_key_matches_label_content(self):
+    def test_zone_key_is_independent_of_label(self):
         _, _, entry = label_entry_from_reply(_label(label="Front Door  "))
-        assert "Front" in entry["key"] or "front" in entry["key"].lower()
+        assert entry["key"] == "001"
 
     def test_blank_label_falls_back_to_numeric_key(self):
         _, _, entry = label_entry_from_reply(
             PRT3LabelReply(element_type="zone", index=7, label="                ")
         )
         assert entry["label"] == ""
-        assert entry["key"] == "zone_007"
+        assert entry["key"] == "007"
 
     def test_blank_area_label_uses_partition_prefix(self):
         _, _, entry = label_entry_from_reply(

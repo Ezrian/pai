@@ -153,17 +153,19 @@ def label_entry_from_reply(msg: PRT3LabelReply) -> Tuple[str, int, dict]:
     Convert a PRT3LabelReply to a (container_name, index, entry_dict) tuple.
 
     The entry_dict is compatible with MemoryStorage.deep_merge():
-      {"id": n, "key": sanitized_label, "label": raw_label_stripped}
+      {"id": n, "key": stable_key, "label": raw_label_stripped}
 
     Trailing spaces are stripped from the label (PRT3 pads to 16 chars with
     spaces; PAI displays labels without trailing whitespace).
 
-    If the label is blank (all spaces), the key falls back to
-    ``{container}_{index:03d}`` so the element still gets a usable key.
+    Zones always use their physical number, even with duplicate or blank names.
     """
     container = _ELEMENT_TYPE_TO_CONTAINER[msg.element_type]
-    label = msg.label.rstrip()
-    key = sanitize_key(label) if label else f"{container}_{msg.index:03d}"
+    label = msg.label.rstrip(" ")
+    if container == "zone":
+        key = f"{msg.index:03d}"
+    else:
+        key = sanitize_key(label) if label else f"{container}_{msg.index:03d}"
     return container, msg.index, {"id": msg.index, "key": key, "label": label}
 
 
@@ -173,7 +175,7 @@ def labels_dict_from_replies(replies: Iterable[PRT3LabelReply]) -> dict:
     expects::
 
         {
-          "zone":      {1: {"id": 1, "key": "front_door", "label": "Front Door"}, ...},
+          "zone":      {1: {"id": 1, "key": "001",        "label": "Front Door"}, ...},
           "partition": {1: {"id": 1, "key": "home",       "label": "Home"},       ...},
           "user":      {1: {"id": 1, "key": "master",     "label": "Master"},     ...},
         }

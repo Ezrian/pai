@@ -24,7 +24,12 @@ are otherwise inaccessible.
 
 ## Home Assistant zone classes
 
-Use `PRT3_ZONE_CLASSES` to assign a Home Assistant binary sensor class by
+In **PAI Enhanced**, start the app, reopen Configuration and select the class
+for a numbered zone. Save and restart the app to apply all edits. The app
+migrates existing groups from the Supervisor's saved options. Customize
+device names in Home Assistant.
+
+Standalone PAI users can still use `PRT3_ZONE_CLASSES` to assign a class by
 panel zone number. For example, in `pai.conf`:
 
 ```python
@@ -45,12 +50,32 @@ Restart PAI to republish discovery. The configured class applies only to
 their localized names from Home Assistant. The zone label remains the
 device name, so the contact and tamper names no longer repeat it.
 An explicit `MQTT_HOMEASSISTANT_ENTITY_PREFIX` preserves custom prefixed
-names. Topic names, unique IDs and state payloads stay the same.
+names.
+
+**One-time MQTT migration for all PRT3 zones.** Record old entity and device
+references before upgrading. PRT3 now uses three-digit physical zone keys
+under a dedicated namespace, including for previously numeric or blank names.
+For zone 017 the state topics end in `/states/prt3/zones/017/open` and
+`/states/prt3/zones/017/tamper`. The new discovery IDs include
+`prt3_zone_017`. Verify automations, dashboards, subscriptions, custom names
+and areas, then clear only confirmed obsolete retained discovery entries.
+History may not carry over. Subsequent panel renames preserve both IDs and
+topics as long as the serial path and MQTT settings stay the same.
 
 PRT3 zone devices publish the panel zone number in the discovery field
 `device.model_id`. Home Assistant shows it beside the model, for example
 `Zone (017)`. Every entity on that device uses the same number, even when
 the polling filter skips other zones. The model stays `Zone`.
+
+The Enhanced app sets `PAI_ZONE_DATA_DIR=/data` for persistent per-port
+history and synchronizes optional numbered fields once per app start.
+After the first valid label, a change (including a blank reply) requires
+an explicit `Vérifiée` per zone. A missing reply keeps the review open.
+The diagnostic `<MQTT_BASE_TOPIC>/diagnostics/prt3/zone_reviews` carries
+`active` changes and `suspended` numbers outside the polling limits.
+Only active reviews turn on the problem sensor. The optional Blueprint
+groups active changes into one persistent notification per sensor.
+Restrict access to retained MQTT messages and backups containing zone names.
 
 Verify the meaning of the contact before labeling a hazard sensor. PAI
 can also report a tampered zone as open. A class does not distinguish

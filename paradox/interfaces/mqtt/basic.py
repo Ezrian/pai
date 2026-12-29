@@ -20,7 +20,7 @@ from paradox.lib.utils import (
 )
 
 from .core import AbstractMQTTInterface
-from .helpers import ELEMENT_TOPIC_MAP, get_control_topic_prefix
+from .helpers import get_control_topic_prefix, state_element_topic
 
 logger = logging.getLogger("PAI").getChild(__name__)
 
@@ -496,10 +496,10 @@ class BasicMQTTInterface(AbstractMQTTInterface):
         attribute: str,
         value: [str, int, bool],
     ):
-        if element_type in ELEMENT_TOPIC_MAP:
-            element_topic = ELEMENT_TOPIC_MAP[element_type]
-        else:
-            element_topic = element_type
+        element_topic = state_element_topic(element_type)
+        if element_type == "zone" and cfg.CONNECTION_TYPE == "PRT3":
+            # A status/event may arrive before the first label reply.
+            label = str(label).zfill(3)
 
         if isinstance(value, dict):
             # This is fragile...

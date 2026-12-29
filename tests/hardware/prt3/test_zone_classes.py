@@ -9,6 +9,7 @@ from paradox.config import Config, PRT3_DEVICE_CLASSES
 from paradox.data.model import DetectedPanel
 from paradox.hardware.prt3.adapter import labels_dict_from_replies
 from paradox.hardware.prt3.parser import parse_line
+from paradox.interfaces.mqtt.basic import BasicMQTTInterface
 from paradox.interfaces.mqtt.entities import binary_sensors
 from paradox.interfaces.mqtt.entities.device import Device
 from paradox.interfaces.mqtt.entities.factory import MQTTAutodiscoveryEntityFactory
@@ -28,6 +29,7 @@ def load(tmp_path, groups=None, connection="PRT3"):
 
 def discover(monkeypatch, config):
     monkeypatch.setattr(binary_sensors, "cfg", config)
+    monkeypatch.setattr("paradox.interfaces.mqtt.helpers.cfg", config)
     monkeypatch.setattr("paradox.interfaces.mqtt.entities.abstract_entity.cfg", config)
     interface = HomeAssistantMQTTInterface.__new__(HomeAssistantMQTTInterface)
     panel = DetectedPanel(None, "PRT3", "N/A", "test")
@@ -48,7 +50,7 @@ def test_only_selected_open_sensor_changes(monkeypatch, tmp_path, device_class):
     before = discover(monkeypatch, load(tmp_path))
     assert len(before) == 4
     config = load(tmp_path, [{"zones": "10 - 12, 33", "device_class": device_class}])
-    expected = next(v for v in before.values() if v["state_topic"].endswith("/Label12/open"))
+    expected = next(v for v in before.values() if v["state_topic"].endswith("/012/open"))
     assert expected["device_class"] == "motion"
     expected["device_class"] = device_class
     # This also checks device IDs, unique IDs, MQTT topics, payloads and tamper.
@@ -74,20 +76,20 @@ def test_other_connections_keep_original_discovery(monkeypatch, tmp_path, connec
             assert "device_class" not in payload
 
 
-def test_native_names_change_only_discovery_metadata(monkeypatch, tmp_path):
+def test_numeric_zones_cannot_reuse_legacy_numeric_labels(monkeypatch, tmp_path):
     old = discover(monkeypatch, load(tmp_path, connection="Serial"))
     new = discover(monkeypatch, load(tmp_path))
-    assert len(new) == 4
-    for payload in old.values():
-        del payload["name"]
-        payload["device"]["model_id"] = "012" if "/Label12/" in payload["state_topic"] else "040"
-        if payload["state_topic"].endswith("/tamper"):
-            payload["device_class"] = "tamper"
-    assert new == old
+    assert len(new) == 4 and not set(new).intersection(old)
+    for field in ("state_topic", "unique_id"):
+        assert not {v[field] for v in old.values()}.intersection(v[field] for v in new.values())
+    for payload in new.values():
+        assert "name" not in payload
+        assert "/states/prt3/zones/" in payload["state_topic"]
+        assert payload["device"]["model_id"] == payload["state_topic"].split("/")[-2]
 
 
 @pytest.mark.parametrize("number,expected", [(1, "001"), (17, "017"), (192, "192")])
-def test_zone_number_only_changes_device_model_id(monkeypatch, tmp_path, number, expected):
+def test_zone_number_determines_device_id(monkeypatch, tmp_path, number, expected):
     config = load(tmp_path)
     monkeypatch.setattr("paradox.interfaces.mqtt.entities.abstract_entity.cfg", config)
     monkeypatch.setattr(binary_sensors, "cfg", config)
@@ -100,7 +102,7 @@ def test_zone_number_only_changes_device_model_id(monkeypatch, tmp_path, number,
         factory.make_zone_bypass_switch(zone),
     ):
         assert entity.serialize()["device"] == {
-            "identifiers": ["Paradox_test_zone_Patio"],
+            "identifiers": [f"Paradox_test_prt3_zone_{expected}"],
             "name": "Porte patio",
             "model": "Zone",
             "model_id": expected,
@@ -149,3 +151,73 @@ def test_bad_zone_selection_rejected(tmp_path, zones):
 def test_conflicting_or_invalid_classes_rejected(tmp_path, groups):
     with pytest.raises(ValueError, match="PRT3_ZONE_CLASSES"):
         load(tmp_path, groups)
+
+
+def test_states_match_discovery_across_renames_and_legacy_topics(monkeypatch, tmp_path):
+    config = load(tmp_path)
+    for module in ("basic", "helpers", "entities.abstract_entity", "entities.binary_sensors"):
+        monkeypatch.setattr(f"paradox.interfaces.mqtt.{module}.cfg", config)
+    device = Device(DetectedPanel(None, "PRT3", "N/A", "test"))
+    factory = MQTTAutodiscoveryEntityFactory("available", device)
+    mqtt = BasicMQTTInterface.__new__(BasicMQTTInterface)
+    mqtt.publish = Mock()
+    base = f"{config.MQTT_BASE_TOPIC}/{config.MQTT_STATES_TOPIC}"
+    retained = {"homeassistant/binary_sensor/test/zone_017_open/config": {
+        "unique_id": "paradox_test_zone_017_open", "state_topic": f"{base}/zones/017/open",
+        "device": {"identifiers": ["Paradox_test_zone_017"]},
+    }}
+    original = {}
+    for label in ("017", "Front Door", "Window", ""):
+        zones = labels_dict_from_replies(
+            parse_line(f"ZL{n:03d}{label:<16}") for n in (2, 17)
+        )["zone"]
+        for number, zone in zones.items():
+            for prop in ("open", "tamper"):
+                sensor = factory.make_zone_status_binary_sensor(zone, prop)
+                topic = sensor.configuration_topic
+                payload = sensor.serialize()
+                retained[topic] = payload
+                name = payload["device"]["name"]
+                assert name == (label or f"Zone {number:03d} · Sans nom")
+                identity = (topic, payload["unique_id"], payload["state_topic"],
+                            payload["device"]["identifiers"][0])
+                assert original.setdefault((number, prop), identity) == identity
+                for key in (zone["key"], number):
+                    mqtt._publish(base, "zone", key, prop, True)
+                    assert mqtt.publish.call_args.args == (payload["state_topic"], "True")
+        assert len(retained) == 5
+        for field in ("unique_id", "state_topic"):
+            assert len({p[field] for p in retained.values()}) == 5
+        assert len({p["device"]["identifiers"][0] for p in retained.values()}) == 3
+
+
+def test_review_discovery_and_replay_after_ha_birth(monkeypatch):
+    from paradox.config import config
+
+    monkeypatch.setattr(config, "CONNECTION_TYPE", "PRT3")
+    iface = HomeAssistantMQTTInterface.__new__(HomeAssistantMQTTInterface)
+    iface.entity_factory = MQTTAutodiscoveryEntityFactory("available")
+    iface.publish = Mock()
+    iface.alarm = Mock()
+    iface.alarm.prt3_zone_reviews = {"active": [], "suspended": ["017"]}
+    iface.alarm.storage.get_container.return_value = {}
+    iface.run_status_topic = "status"
+    iface._publish_zone_reviews()
+    iface.publish.assert_not_called()
+    iface._publish_when_ready(DetectedPanel(None, "PRT3", "N/A", "test"), {})
+    assert iface.publish.call_count == 10  # Eight original diagnostics, review config and state
+    initial = iface.publish.call_args_list[-2:]
+    discovery = json.loads(initial[0].args[1])
+    assert discovery["device"]["identifiers"] == ["Paradox_test"]
+    assert discovery["name"] == "Zones à vérifier"
+    assert discovery["device_class"] == "problem"
+    assert discovery["entity_category"] == "diagnostic"
+    topic, raw, qos, retain = initial[1].args
+    assert topic == discovery["state_topic"] == discovery["json_attributes_topic"]
+    assert json.loads(raw) == {"active": [], "suspended": ["017"]}
+    assert qos == 1 and retain
+    iface.publish.reset_mock()
+    iface._on_ha_status(None, None, Mock(payload=b"offline"))
+    iface.publish.assert_not_called()
+    iface._on_ha_status(None, None, Mock(payload=b"online"))
+    assert iface.publish.call_args_list == initial
