@@ -290,9 +290,15 @@ class BasicMQTTInterface(AbstractMQTTInterface):
         )
 
     async def _execute_partition_command(self, element, command, user=None, *, user_code=None):
-        message = f"Partition command: {element}={command} user: {user}"
-        logger.info(message)
-        self._publish_command_status(message)
+        # The panel reports its user separately. Preserve the existing MQTT
+        # status format without adding any panel names to retained messages.
+        target = f"{element}={command}"
+        status_target = f"{target} user: {user}"
+        log_target = (
+            target if cfg.CONNECTION_TYPE == "PRT3" and user is None else status_target
+        )
+        logger.info("Partition command: %s", log_target)
+        self._publish_command_status(f"Partition command: {status_target}")
 
         if user_code is None:
             accepted = await self.alarm.control_partition(element, command)
@@ -301,16 +307,12 @@ class BasicMQTTInterface(AbstractMQTTInterface):
                 element, command, user_code=user_code
             )
 
-        if not accepted:
-            status = "unconfirmed" if accepted is None else "refused"
-            message = f"Partition command {status}: {element}={command} user: {user}"
-            logger.warning(message)
+        if accepted:
+            status = "accepted"
         else:
-            message = "Partition command accepted: {}={} user: {}".format(
-                element, command, user
-            )
-
-        self._publish_command_status(message)
+            status = "unconfirmed" if accepted is None else "refused"
+            logger.warning("Partition command %s: %s", status, log_target)
+        self._publish_command_status(f"Partition command {status}: {status_target}")
 
     @mqtt_handle_decorator
     async def _mqtt_handle_output_control(self, prep: ParsedMessage):

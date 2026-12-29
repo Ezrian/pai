@@ -239,6 +239,10 @@ class Paradox:
         self.panel = None
 
         self.run_state = RunState.INIT
+        if cfg.CONNECTION_TYPE == "PRT3":
+            # A slot may have changed owners while offline. Never reuse old
+            # user labels while reconnecting or if a label read times out.
+            self.storage.get_container("user").filter([])
         logger.info("Connecting to interface")
         if not await self.connection.connect():
             self.run_state = RunState.ERROR
@@ -910,17 +914,12 @@ class Paradox:
 
     def handle_prt3_event_message(self, message):
         """Dispatch an async PRT3 system event into PAI's event pipeline."""
-        from paradox.hardware.prt3.event import PRT3Event
+        from paradox.hardware.prt3.event import PRT3Event, format_event_log
         from paradox.hardware.prt3.parser import PRT3SystemEvent
 
         if not isinstance(message, PRT3SystemEvent):
             return
-        logger.info(
-            "PRT3 system event: G%03dN%03dA%03d",
-            message.group,
-            message.number,
-            message.area,
-        )
+        logger.info("PRT3 system event: %s", format_event_log(message, self.get_label))
         try:
             evt = PRT3Event.from_prt3(message, label_provider=self.get_label)
         except (KeyError, AttributeError, ValueError) as exc:

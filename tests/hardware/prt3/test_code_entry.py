@@ -10,12 +10,14 @@ import pytest
 
 from paradox.config import config as cfg
 from paradox.data.model import DetectedPanel
+from paradox.hardware.prt3.adapter import labels_dict_from_replies
 from paradox.hardware.prt3.panel import PRT3Panel
 from paradox.hardware.prt3.parser import parse_line
 from paradox.interfaces.mqtt.basic import BasicMQTTInterface
 from paradox.interfaces.mqtt.entities.device import Device
 from paradox.interfaces.mqtt.entities.factory import MQTTAutodiscoveryEntityFactory
 from paradox.interfaces.mqtt.homeassistant import HomeAssistantMQTTInterface
+from paradox.lib import ps
 from paradox.paradox import Paradox
 
 
@@ -98,6 +100,82 @@ async def test_keypad_to_wire(bridge, button, frame, caplog):
         assert not bridge.alarm.storage.get_container("partition")[1]["arm"]
 
 
+@pytest.mark.parametrize("action,echo", [("arm_stay", "AA001"), ("disarm", "AD001")])
+async def test_panel_identifies_code_entry_separately(
+    bridge, action, echo, monkeypatch, caplog
+):
+    monkeypatch.setattr(cfg, "MQTT_PUBLISH_RAW_EVENTS", True)
+    ps.sendEvent.side_effect = bridge._handle_panel_event
+    alarm = bridge.alarm
+    reply = parse_line("UL001" + "Alex".ljust(16))
+    alarm._on_labels_load(labels_dict_from_replies([reply]))
+    alarm.connection.wait_for_message = AsyncMock(return_value=parse_line(echo + "&OK"))
+    await send(bridge, json.dumps({"action": action, "code": "038729"}))
+    assert f"Partition command: home={action}" in caplog.messages
+    assert "Alex" not in caplog.text
+    assert bridge.publish.call_args.args[1] == (
+        f"Partition command accepted: home={action} user: None"
+    )
+
+    # A global entry also occurs at physical keypads without an MQTT command.
+    alarm.handle_prt3_event_message(parse_line("G005N001A000"))
+    assert (
+        "PRT3 system event: G005N001A000 - code entered, user: Alex (#001)"
+        in caplog.messages
+    )
+    assert "user: None" not in caplog.text
+    assert "Alex" not in str(bridge.publish.call_args_list)
+    assert "038729" not in caplog.text + str(bridge.publish.call_args_list)
+    assert alarm.connection.write.call_count == 1
+
+
+async def test_reconnect_forgets_previous_slot_owner(bridge, caplog):
+    alarm = bridge.alarm
+    alarm._on_labels_load({"user": {1: {"key": "alex", "label": "Alex"}}})
+    alarm.connection.connected = False
+    alarm.connection.connect = AsyncMock(return_value=True)
+    alarm.connection.wait_for_message = AsyncMock(return_value=parse_line("COMM&ok"))
+    assert await alarm.connect()
+    alarm.handle_prt3_event_message(parse_line("G005N001A000"))
+    assert "code entered, user: #001" in caplog.text
+    assert "Alex" not in caplog.text
+
+
+@pytest.mark.parametrize("group,action", [
+    (9, "armed"), (10, "armed"), (13, "disarmed"), (14, "disarmed"),
+    (16, "disarmed after alarm"), (17, "disarmed after alarm"),
+])
+def test_arm_disarm_uses_own_user_not_last_keypad(bridge, group, action, caplog):
+    alarm = bridge.alarm
+    alarm._on_labels_load({"user": {1: {"label": "Alex"}, 2: {"label": "Renée Roy"}}})
+    alarm.handle_prt3_event_message(parse_line("G005N001A000"))
+    caplog.clear()
+    frame = f"G{group:03d}N002A001"
+    alarm.handle_prt3_event_message(parse_line(frame))
+    assert f"{frame} - partition 1 {action}, user: Renée Roy (#002)" in caplog.text
+    assert "Alex" not in caplog.text
+    assert "Renée Roy" not in str(ps.sendEvent.call_args.args[0].props)
+
+
+def test_unlabelled_slots_and_non_user_events(bridge, caplog):
+    alarm = bridge.alarm
+    alarm._on_labels_load({"user": {
+        1: {"label": "Alex"}, 2: {"label": " "}, 3: {"label": "038729"},
+        4: {"label": "New\nLine"},
+    }})
+    for group in (1, 11, 12, 15, 18, 64, 65):
+        frame = f"G{group:03d}N001A001"
+        alarm.handle_prt3_event_message(parse_line(frame))
+        assert f"PRT3 system event: {frame}" in caplog.messages
+    assert "Alex" not in caplog.text
+    for slot in ("002", "003", "004", "999"):
+        alarm.handle_prt3_event_message(parse_line(f"G014N{slot}A001"))
+        assert f"partition 1 disarmed, user: #{slot}" in caplog.text
+    alarm.handle_prt3_event_message(parse_line("G005N000A000"))
+    assert "code entered, user: unknown" in caplog.text
+    assert "038729" not in caplog.text and "New\nLine" not in caplog.text
+
+
 @pytest.mark.parametrize("action,frame", [
     ("arm_stay", b"AA001S038729\r"),
     ("disarm", b"AD001038729\r"),
@@ -126,6 +204,7 @@ async def test_keypad_command_confirmation(
     assert partition["arm"] is (action == "disarm")
     assert not bridge.alarm._partition_arm_freeze_until
     assert f"Partition command {status}:" in bridge.publish.call_args.args[1]
+    assert "user: None" not in caplog.text
     if status == "unconfirmed":
         assert "1750 ms" in caplog.text
         assert "refused" not in caplog.text
@@ -186,13 +265,14 @@ async def test_each_command_has_its_own_code(bridge, caplog):
         assert code not in caplog.text + str(bridge.publish.call_args_list)
 
 
-async def test_legacy_mqtt_commands(bridge, monkeypatch):
+async def test_legacy_mqtt_commands(bridge, monkeypatch, caplog):
     monkeypatch.setattr(cfg, "PRT3_PROMPT_FOR_CODE", False)
     conn = bridge.alarm.connection
     conn.wait_for_message = AsyncMock(side_effect=[
         parse_line("AA001&OK"), parse_line("AD001&OK"), parse_line("AQ001&OK")
     ])
     await send(bridge, "armed_home USER")
+    assert "Partition command: home=arm_stay user: USER" in caplog.messages
     await send(bridge, "disarm")
     monkeypatch.setattr(cfg, "PRT3_USER_CODE", "")
     await send(bridge, "arm")
