@@ -4,6 +4,7 @@ import pytest
 
 import paradox.paradox as core
 from paradox.hardware.prt3.adapter import build_flat_status
+from paradox.hardware.prt3.event import PRT3Event
 from paradox.hardware.prt3.parser import parse_line
 from paradox.interfaces.mqtt.basic import BasicMQTTInterface
 from paradox.parsers.status import convert_raw_status
@@ -87,15 +88,54 @@ def test_status_event_selects_mode_without_poll(replay, number, state, force):
     assert partitions[1]["arm_force"] is force
 
 
-@pytest.mark.parametrize("group", [13, 14, 15, 16, 17, 18])
+@pytest.mark.parametrize("group", [13, 14, 15, 16, 17, 18, 20])
 def test_disarm_forgets_previous_mode_before_next_keypad_arm(replay, group):
     feed, partitions = replay
     assert feed("RA001SOOOOOO", "G065N002A001", f"G{group:03d}N001A001") == [
-        "armed_home", "disarmed"
+        "armed_home", "pending", "disarmed"
     ]
     for flag in ("arm", "arm_stay", "arm_force", "arm_away", "entry_delay", "exit_delay"):
         assert partitions[1][flag] is False
     assert feed("G010N003A001")[-1] == "armed_away"
+
+
+def test_entry_delay_survives_armed_poll_until_disarmed_poll(replay):
+    feed, partitions = replay
+    assert feed("RA001AOOOOOO", "G065N002A001", "G065N000A001", "RA001AOOOOOO") == [
+        "armed_away", "pending"
+    ]
+    assert partitions[1]["target_state"] == "armed_away"
+    assert feed("RA001DOOOOOO")[-1] == "disarmed"
+    assert partitions[1]["entry_delay"] is False
+
+
+def test_alarm_ends_entry_delay_and_cannot_be_masked(replay):
+    feed, partitions = replay
+    assert feed("RA001AOOOOOO", "G065N002A001", "RA001AOOOOAO") == [
+        "armed_away", "pending", "triggered"
+    ]
+    assert partitions[1]["entry_delay"] is False
+    assert feed("G065N002A001", "RA001DOOOOOO")[-2:] == ["triggered", "disarmed"]
+
+
+def test_new_countdown_replaces_previous_delay(replay):
+    feed, _ = replay
+    assert feed("G065N001A001", "G065N002A001", "G065N001A001", "G064N002A001") == [
+        "arming", "pending", "arming", "armed_home"
+    ]
+
+
+def test_late_to_close_is_informational_even_during_exit(replay):
+    feed, _ = replay
+    warning = "G012N002A001"
+    event = PRT3Event.from_prt3(parse_line(warning))
+    assert event.subtype == "late_to_close"
+    assert "arm" not in event.tags
+    assert not event.change
+    assert feed(warning) == []
+    assert feed("RA001DOOOOOO", warning, "G065N001A001", warning, "G012N000A001") == [
+        "disarmed", "arming", "armed_away"
+    ]
 
 
 def test_status_does_not_change_another_partition(replay):
@@ -130,12 +170,19 @@ def test_status_for_single_partition(replay, area):
     assert feed("G065N001A001", f"G064N000A{area}") == ["arming", "armed_away"]
 
 
-def test_ambiguous_status_cannot_arm_both_partitions(replay):
+@pytest.mark.parametrize("event", ["G064N000A255", "G065N001A255", "G065N002A255"])
+def test_ambiguous_status_cannot_change_both_partitions(replay, event):
     feed, partitions = replay
     partitions[2] = {"id": 2, "key": "other", "label": "Other"}
-    feed("RA001DOOOOOO", "RA002SOOOOOO", "G064N000A255")
+    feed("RA001DOOOOOO", "RA002SOOOOOO", event)
     assert partitions[1]["current_state"] == "disarmed"
     assert partitions[2]["current_state"] == "armed_home"
+
+
+@pytest.mark.parametrize("area", ["001", "000", "255"])
+def test_entry_delay_for_single_partition(replay, area):
+    feed, _ = replay
+    assert feed("RA001AOOOOOO", f"G065N002A{area}") == ["armed_away", "pending"]
 
 
 def test_other_status_bits_do_not_select_arm_mode(replay):

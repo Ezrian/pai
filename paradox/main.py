@@ -17,6 +17,9 @@ from paradox.paradox import Paradox
 
 logger = logging.getLogger("PAI")
 
+# Seconds after successive connection failures. Repeat the last delay.
+RECONNECT_DELAYS = (5, 5, 8, 16, 30)
+
 
 def get_format(level):
     if level <= logging.DEBUG:
@@ -53,6 +56,13 @@ def configure_logger(logger):
     logger.setLevel(logger_level)
 
 
+async def _wait_for_reconnect(stop_requested: asyncio.Event, delay: int):
+    try:
+        await asyncio.wait_for(stop_requested.wait(), timeout=delay)
+    except asyncio.TimeoutError:
+        pass
+
+
 async def _run(alarm: Paradox):
     interface_manager = InterfaceManager(alarm, config=cfg)
     interface_manager.start()
@@ -70,7 +80,7 @@ async def _run(alarm: Paradox):
     )
     logger.info("=" * 56)
 
-    stopping = False
+    stop_requested = asyncio.Event()
     shutdown_task = None
 
     async def exit_handler(signame=None):
@@ -90,9 +100,9 @@ async def _run(alarm: Paradox):
         logger.info("Good bye!")
 
     def request_exit(signame):
-        nonlocal stopping, shutdown_task
+        nonlocal shutdown_task
         if shutdown_task is None:
-            stopping = True
+            stop_requested.set()
             shutdown_task = asyncio.create_task(exit_handler(signame))
         return shutdown_task
 
@@ -103,7 +113,7 @@ async def _run(alarm: Paradox):
             sig, lambda s=signame: request_exit(s)
         )
 
-    retry = 1
+    retry = 0
     connected_since = None
     disconnected_at = None
 
@@ -123,7 +133,7 @@ async def _run(alarm: Paradox):
             # Never reached a healthy session, so there is no uptime to report
             # and nothing to "recover" from on the next successful attempt.
             return
-        log_end = logger.info if stopping else logger.warning
+        log_end = logger.info if stop_requested.is_set() else logger.warning
         log_end(
             "Panel connection ended after %s up",
             format_duration(time.monotonic() - connected_since),
@@ -131,25 +141,18 @@ async def _run(alarm: Paradox):
         connected_since = None
         disconnected_at = time.monotonic()
 
-    while alarm is not None and not stopping:
+    while alarm is not None and not stop_requested.is_set():
         logger.info("Starting...")
-        retry_time_wait = 2 ^ retry
-        retry_time_wait = 30 if retry_time_wait > 30 else retry_time_wait
 
         try:
-            if await alarm.full_connect() and not stopping:
-                retry = 1
+            if await alarm.full_connect() and not stop_requested.is_set():
+                retry = 0
                 mark_connected()
                 await alarm.loop()
-            elif not stopping:
+            elif not stop_requested.is_set():
                 logger.error("Unable to connect to alarm via %s", describe_connection())
-            mark_disconnected()
-
-            if alarm and not stopping:
-                await asyncio.sleep(retry_time_wait)
         except ConnectionError as e:  # Connection to IP Module or MQTT lost
-            mark_disconnected()
-            if stopping:
+            if stop_requested.is_set():
                 # An in-flight poll may notice the port closed by exit_handler.
                 break
             logger.error(
@@ -157,25 +160,20 @@ async def _run(alarm: Paradox):
                 describe_connection(),
                 e,
             )
-            await asyncio.sleep(retry_time_wait)
-        except OSError:  # Connection to IP Module or MQTT lost
-            mark_disconnected()
-            logger.exception("Restarting")
-            await asyncio.sleep(retry_time_wait)
         except PAICriticalException:
-            mark_disconnected()
             logger.exception("PAI Critical exception. Stopping PAI")
             break
         except (KeyboardInterrupt, SystemExit):
-            stopping = True
-            mark_disconnected()
+            stop_requested.set()
             break  # break exits the retry loop
         except Exception:
-            mark_disconnected()
             logger.exception("Restarting")
-            await asyncio.sleep(retry_time_wait)
+        finally:
+            mark_disconnected()
 
-        retry += 1
+        if not stop_requested.is_set():
+            await _wait_for_reconnect(stop_requested, RECONNECT_DELAYS[retry])
+            retry = min(retry + 1, len(RECONNECT_DELAYS) - 1)
 
     if shutdown_task is not None:
         await shutdown_task

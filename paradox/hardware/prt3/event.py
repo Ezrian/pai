@@ -85,7 +85,13 @@ EVENT_MAP: dict = {
     12: {"type": "partition", "subtype": "arm",                "level": EventLevel.INFO,
          "change": _ARMED,
          "tags": ["arm", "special"],
-         "message": "Partition {label} special arm"},
+         "message": "Partition {label} special arm",
+         "number_overrides": {
+             # A scheduled closing warning can precede the exit delay.
+             2: {"subtype": "late_to_close", "change": {},
+                 "tags": ["status", "late_to_close"],
+                 "message": "Partition {label} late to close"},
+         }},
 
     # Disarm events (PRT3 spec page 18: G013=Master, G014=User, G015=Keyswitch).
     # number = user/keyswitch ID, area = affected partition.
@@ -244,12 +250,12 @@ EVENT_MAP: dict = {
              # A later arm/disarm event or an armed RA reply ends the exit delay.
              # N=001: exit delay started → show HA "arming" state
              1: {"subtype": "exit_delay",  "level": EventLevel.INFO,
-                 "change": {"exit_delay": True},
+                 "change": {"exit_delay": True, "entry_delay": False},
                  "tags": ["status", "exit_delay"],
                  "message": "Partition {label} exit delay started"},
              # N=002: entry delay started
              2: {"subtype": "entry_delay", "level": EventLevel.INFO,
-                 "change": {"entry_delay": True},
+                 "change": {"entry_delay": True, "exit_delay": False},
                  "tags": ["status", "entry_delay"],
                  "message": "Partition {label} entry delay started"},
          }},
