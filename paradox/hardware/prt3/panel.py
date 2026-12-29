@@ -19,10 +19,8 @@ Design constraints
 - Zone bypass has no PRT3 command; control_zones() raises NotImplementedError.
 - PGM / output control has no PRT3 command; control_outputs() raises.
 - EEPROM reads are not available; load_definitions() returns {}.
-- Arm with user code requires PRT3_USER_CODE in config; if absent, quick-arm
-  is used (requires One-Touch Arming enabled on the panel).
-- Disarm always requires a user code; if PRT3_USER_CODE is not configured,
-  disarm commands are rejected with a logged error.
+- By default use PRT3_USER_CODE, or quick-arm only if it is empty.
+- PRT3_PROMPT_FOR_CODE requires a code on each arm and disarm command.
 
 Handler compatibility note
 --------------------------
@@ -39,7 +37,7 @@ import logging
 from time import monotonic
 from typing import Optional
 
-from paradox.config import config as cfg, get_limits_for_type
+from paradox.config import config as cfg, get_limits_for_type, is_valid_prt3_code
 from paradox.hardware.panel import Panel
 from paradox.hardware.prt3 import adapter, encoder
 from paradox.hardware.prt3.diagnostics import PRT3Diagnostics
@@ -525,19 +523,23 @@ class PRT3Panel(Panel):
         logger.warning("PRT3: unknown partition command %r", command)
         return None
 
-    async def control_partitions(self, partitions: list, command: str) -> Optional[bool]:
-        """
-        Arm or disarm partitions using AA/AQ/AD commands.
-
-        Arm commands: uses quick-arm (AQ) if PRT3_USER_CODE is not set, or
-        arm with code (AA) if PRT3_USER_CODE is configured.  Quick-arm
-        requires One-Touch Arming to be enabled in panel programming.
-
-        Disarm: always requires PRT3_USER_CODE; returns False if not set.
+    async def control_partitions(
+        self, partitions: list, command: str, *, user_code: Optional[str] = None
+    ) -> Optional[bool]:
+        """Use a per-command code in keypad mode or the configured code otherwise.
 
         Return None if any reply is missing, otherwise whether any area accepted.
         """
-        user_code = cfg.PRT3_USER_CODE
+        if cfg.PRT3_PROMPT_FOR_CODE:
+            # Enforce here too, including callers outside the MQTT interface.
+            if not is_valid_prt3_code(user_code):
+                logger.warning("PRT3: a user code is required for this command")
+                return False
+        elif user_code is not None:
+            return False
+        else:
+            user_code = cfg.PRT3_USER_CODE
+
         accepted = False
         unconfirmed = False
         timeout_ms = cfg.PRT3_COMMAND_TIMEOUT_MS

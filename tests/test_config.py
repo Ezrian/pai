@@ -146,6 +146,24 @@ def test_prt3_exit_delay_invalid(monkeypatch, seconds):
         _make_config(monkeypatch, {"PRT3_EXIT_DELAY": seconds})
 
 
+def test_prt3_prompt_for_code(monkeypatch):
+    monkeypatch.delenv("PAI_PRT3_PROMPT_FOR_CODE", raising=False)
+    assert _make_config(monkeypatch, {}).PRT3_PROMPT_FOR_CODE is False
+    options = {"CONNECTION_TYPE": "PRT3", "PRT3_PROMPT_FOR_CODE": True}
+    assert _make_config(monkeypatch, options).PRT3_PROMPT_FOR_CODE is True
+    with pytest.raises(Exception, match="PRT3_PROMPT_FOR_CODE"):
+        _make_config(monkeypatch, dict(options, PRT3_PROMPT_FOR_CODE="false"))
+    with pytest.raises(ValueError, match="MQTT_CHALLENGE_SECRET"):
+        _make_config(monkeypatch, dict(options, MQTT_CHALLENGE_SECRET="test"))
+
+
+def test_prt3_invalid_code_is_private(monkeypatch, capsys):
+    with pytest.raises(ValueError, match="PRT3_USER_CODE") as error:
+        _make_config(monkeypatch, {"PRT3_USER_CODE": "03872x"})
+    assert "03872x" not in str(error.value)
+    assert "03872x" not in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("milliseconds", [1, 500, 1750, 30000])
 def test_prt3_command_timeout(monkeypatch, milliseconds):
     monkeypatch.delenv("PAI_PRT3_COMMAND_TIMEOUT_MS", raising=False)

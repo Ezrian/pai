@@ -10,6 +10,11 @@ PRT3_DEVICE_CLASSES = (
 )
 
 
+def is_valid_prt3_code(code):
+    """Keep leading zeros and accept only digits the ASCII module can send."""
+    return isinstance(code, str) and re.fullmatch(r"[0-9]{1,6}", code) is not None
+
+
 def _prt3_zone_classes(groups):
     """Validate Supervisor rows and index discovery classes by panel zone ID."""
     classes = {}
@@ -93,7 +98,8 @@ class Config:
             int,
             (0, 999),
         ),  # Number of users; 0 disables user label polling
-        "PRT3_USER_CODE": "",  # User code for arm/disarm (1-6 digits); empty = quick-arm only.
+        "PRT3_PROMPT_FOR_CODE": False,  # Require a fresh code for each partition command
+        "PRT3_USER_CODE": "",  # Default mode: 1-6 digits, empty = quick-arm only.
         # SECURITY: this is a live disarm code. Ensure pai.conf is chmod 600
         # and root-owned.  PAI never writes user codes to logs at default log
         # levels.  If LOGGING_DUMP_MESSAGES or byte-level serial tracing is
@@ -449,13 +455,20 @@ class Config:
             raise ValueError("PRT3_COMMAND_TIMEOUT_MS must be a whole number of milliseconds")
 
         user_code = getattr(self, "PRT3_USER_CODE", "")
-        if user_code and not re.fullmatch(r"\d{1,6}", user_code):
+        if user_code and not is_valid_prt3_code(user_code):
             err = (
                 "Error parsing configuration: PRT3_USER_CODE must be empty or "
-                "1-6 decimal digits (got {!r})".format(user_code)
+                "1-6 ASCII digits"
             )
             sys.stderr.write(err + "\n")
             raise ValueError(err)
+
+        if (
+            self.CONNECTION_TYPE == "PRT3"
+            and self.PRT3_PROMPT_FOR_CODE
+            and self.MQTT_CHALLENGE_SECRET is not None
+        ):
+            raise ValueError("PRT3_PROMPT_FOR_CODE is incompatible with MQTT_CHALLENGE_SECRET")
 
         self.prt3_zone_classes = _prt3_zone_classes(entries.get("PRT3_ZONE_CLASSES", []))
         self.CONFIG_LOADED = True

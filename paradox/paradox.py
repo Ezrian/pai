@@ -603,7 +603,9 @@ class Paradox:
 
         return accepted
 
-    async def control_partition(self, partition: str, command: str) -> Optional[bool]:
+    async def control_partition(
+        self, partition: str, command: str, *, user_code: Optional[str] = None
+    ) -> Optional[bool]:
         """Return None when PRT3 sent the command but received no confirmation."""
         command = command.lower()
         logger.info("Control Partition: %s - %s", partition, command)
@@ -618,7 +620,14 @@ class Paradox:
         # Apply state changes
         accepted = False
         try:
-            accepted = await self.panel.control_partitions(partitions_selected, command)
+            if user_code is None:
+                accepted = await self.panel.control_partitions(partitions_selected, command)
+            elif cfg.CONNECTION_TYPE == "PRT3" and cfg.PRT3_PROMPT_FOR_CODE:
+                accepted = await self.panel.control_partitions(
+                    partitions_selected, command, user_code=user_code
+                )
+            else:
+                return False
         except NotImplementedError:
             logger.warning("control_partition is not implemented for this alarm type")
         except asyncio.CancelledError:

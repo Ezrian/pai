@@ -51,6 +51,12 @@ class PRT3Protocol(ConnectionProtocol):
     def data_received(self, data: bytes):
         """Emit each complete \\r-terminated line to the handler."""
         for frame in self._framer.feed(data):
+            # A serial adapter may echo the entire outgoing command. A real
+            # AA/AD reply contains only the five-byte prefix and &OK or &fail.
+            line = frame.data.lstrip(b"\x00")
+            if line.startswith((b"AA", b"AD")) and line[5:6] != b"&":
+                logger.debug("PRT3: ignored reflected command <redacted>")
+                continue
             if cfg.LOGGING_DUMP_PACKETS:
                 logger.debug("PRT3 <- %s", binascii.hexlify(frame.data))
             self.handler.on_message(frame.data)

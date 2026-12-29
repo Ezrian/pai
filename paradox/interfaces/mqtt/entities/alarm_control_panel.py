@@ -1,3 +1,4 @@
+from paradox.config import config as cfg
 from paradox.interfaces.mqtt.entities.abstract_entity import AbstractControllableEntity
 from paradox.interfaces.mqtt.entities.device import Device
 from paradox.lib.utils import sanitize_key
@@ -28,7 +29,17 @@ class AlarmControlPanel(AbstractControllableEntity):
                 payload_arm_night="arm_sleep",
             )
         )
-        if self.code is not None:
+        if cfg.CONNECTION_TYPE == "PRT3" and cfg.PRT3_PROMPT_FOR_CODE:
+            config.update(
+                code="REMOTE_CODE",
+                code_arm_required=True,
+                code_disarm_required=True,
+                code_trigger_required=False,
+                supported_features=["arm_away", "arm_home", "arm_night"],
+                command_template='{{ {"action": action, "code": code} | to_json }}',
+                retain=False,
+            )
+        elif self.code is not None:
             config["code"] = self.code
         else:
             config.update(
